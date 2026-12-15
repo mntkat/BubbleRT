@@ -1,0 +1,29 @@
+// A fizzle app: imports Greeter.fz, uses FizzleRT's bindings through foreign classes,
+// and reports back through host.lua.
+#import "./Greeter.fz"
+#import "./Native.fz"
+
+using Native;
+using Greeter;
+
+var host := require("host");
+
+var names : Array<String> = ["fizzle", "FizzleRT"];
+foreach (var name : String in names) {
+	print(Greeter.Greeter.greet(name));
+}
+
+var list := new ArrayList();
+list.append(20);
+list.append(22);
+var total : Int = list.get(0).asInt() + list.get(1).asInt();
+
+var node := new NativeObject("Object");
+var cls : String = node.getClass();
+node.free();
+
+if (total == 42 && cls == "Object") {
+	host.done("ok");
+} else {
+	host.done("wrong: " + total + " " + cls);
+}

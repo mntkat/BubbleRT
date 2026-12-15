@@ -1,0 +1,111 @@
+// main.cpp - the FizzleRT command line.
+//
+//   FizzleRT build <project.fzproj> [-o <output>]   pack a project into .fzx / .fzl
+//   FizzleRT run <app.fzx> [--lib <lib.fzl>]... [-- args...]
+//   FizzleRT info <package>                          print a package's header and files
+//   FizzleRT <app.fzx | file.fz | file.lua> [args...]
+
+#include "core/register_core_types.h"
+#include "core/string_utils.h"
+#include "project/app.h"
+#include "project/project.h"
+#include "script/lua_script_types.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static const char *USAGE =
+		"FizzleRT - runtime for fizzle apps\n"
+		"\n"
+		"usage:\n"
+		"  FizzleRT build <project.fzproj> [-o <output>]   pack a project into .fzx (app) or .fzl (library)\n"
+		"  FizzleRT run <app.fzx> [--lib <lib.fzl>]... [-- args...]\n"
+		"  FizzleRT info <package.fzx|.fzl>\n"
+		"  FizzleRT <app.fzx | file.fz | file.lua> [args...]\n";
+
+static int cmd_build(int argc, char **argv) {
+	String project, output;
+	for (int i = 0; i < argc; i++) {
+		if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
+			output = argv[++i];
+		} else if (project.empty()) {
+			project = argv[i];
+		} else {
+			fprintf(stderr, "build: unexpected argument '%s'\n", argv[i]);
+			return 2;
+		}
+	}
+	if (project.empty()) {
+		fputs(USAGE, stderr);
+		return 2;
+	}
+	ProjectBuilder builder;
+	return builder.build(project, output) == OK ? 0 : 1;
+}
+
+static int cmd_run(int argc, char **argv) {
+	String app;
+	std::vector<String> libs, args;
+	int i = 0;
+	for (; i < argc; i++) {
+		if (strcmp(argv[i], "--lib") == 0 && i + 1 < argc) {
+			libs.push_back(argv[++i]);
+		} else if (strcmp(argv[i], "--") == 0) {
+			i++;
+			break;
+		} else if (app.empty()) {
+			app = argv[i];
+		} else {
+			break;
+		}
+	}
+	for (; i < argc; i++) {
+		args.push_back(argv[i]);
+	}
+	if (app.empty()) {
+		fputs(USAGE, stderr);
+		return 2;
+	}
+	return app_run_package(app, libs, args);
+}
+
+static int dispatch(int argc, char **argv) {
+	if (argc < 2 || strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
+		fputs(USAGE, argc < 2 ? stderr : stdout);
+		return argc < 2 ? 2 : 0;
+	}
+	String cmd = argv[1];
+	if (cmd == "build") {
+		return cmd_build(argc - 2, argv + 2);
+	}
+	if (cmd == "run") {
+		return cmd_run(argc - 2, argv + 2);
+	}
+	if (cmd == "info") {
+		if (argc < 3) {
+			fputs(USAGE, stderr);
+			return 2;
+		}
+		return app_print_info(argv[2]);
+	}
+	std::vector<String> args;
+	for (int i = 2; i < argc; i++) {
+		args.push_back(argv[i]);
+	}
+	if (str_ends_with(cmd, ".fzx")) {
+		return app_run_package(cmd, std::vector<String>(), args);
+	}
+	if (str_ends_with(cmd, ".fz") || str_ends_with(cmd, ".lua")) {
+		return app_run_file(cmd, args);
+	}
+	fprintf(stderr, "Unknown command or file type: %s\n\n%s", argv[1], USAGE);
+	return 2;
+}
+
+int main(int argc, char **argv) {
+	register_core_types();
+	register_lua_script_types();
+	int code = dispatch(argc, argv);
+	unregister_core_types();
+	return code;
+}

@@ -1,0 +1,8 @@
+{
+	"name": "hello_fizzle",
+	"version": "1.0.0",
+	"rootUrl": "app://",
+	"type": "executable",
+	"assetsdir": "assets",
+	"luabin": "Main.fz"
+}

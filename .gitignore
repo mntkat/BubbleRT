@@ -1,0 +1,16 @@
+# build.bat output
+/build/
+
+# Visual Studio 2008 output and per-user files
+Debug/
+Release/
+*.ncb
+*.suo
+*.user
+*.obj
+*.pdb
+*.idb
+*.ilk
+
+# Packages built from projects
+tests/projects/*/bin/
