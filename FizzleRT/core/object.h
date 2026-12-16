@@ -121,6 +121,21 @@ public:
 	}
 };
 
+// A class registered at run time by a native extension (see extension/native_extension.h).
+// Its objects are objects of its parent, an engine class, carrying the extension's own
+// instance data: the object reports the extension class's name, and ClassDB finds the
+// extension's methods, properties and signals under it.
+class ObjectExtension {
+public:
+	StringName class_name;
+	virtual ~ObjectExtension() {}
+	// Makes the extension's data for a new object of the class.
+	virtual void *create_instance(Object *p_object) = 0;
+	virtual void free_instance(void *p_instance) = 0;
+	virtual void notification(void *p_instance, int p_what, bool p_reversed) {}
+	virtual bool to_string(void *p_instance, String &r_string) { return false; }
+};
+
 // Called by FZCLASS when a class is first used; defined in class_db.cpp.
 void _classdb_add_class(const StringName &p_class, const StringName &p_inherits);
 void _classdb_end_bind();
@@ -142,7 +157,7 @@ public:                                                                         
 		static int ptr;                                                                                           \
 		return &ptr;                                                                                              \
 	}                                                                                                             \
-	virtual const StringName &get_class_name() const { return m_class::get_class_static(); }                      \
+	virtual const StringName &_get_class_namev() const { return m_class::get_class_static(); }                    \
 	virtual bool is_class_ptr(void *p_ptr) const {                                                                \
 		return p_ptr == m_class::get_class_ptr_static() ? true : m_inherits::is_class_ptr(p_ptr);                 \
 	}                                                                                                             \
@@ -249,6 +264,8 @@ private:
 	OrderedHashMap<StringName, SignalData> *_signals;
 	OrderedHashMap<StringName, Variant> *_metadata;
 	ScriptInstance *_script_instance;
+	ObjectExtension *_extension;
+	void *_extension_instance;
 	bool _block_signals;
 	bool _predelete_ok;
 
@@ -325,7 +342,11 @@ public:
 		return &ptr;
 	}
 	static void initialize_class();
-	virtual const StringName &get_class_name() const { return get_class_static(); }
+	virtual const StringName &_get_class_namev() const { return get_class_static(); }
+	// The class's name: an extension class's, for an object made by a native extension.
+	const StringName &get_class_name() const { return _extension ? _extension->class_name : _get_class_namev(); }
+	// The engine class the object is made of, even for an extension class's object.
+	const StringName &get_native_class_name() const { return _get_class_namev(); }
 	virtual bool is_class_ptr(void *p_ptr) const { return p_ptr == get_class_ptr_static(); }
 	String get_class() const { return get_class_name().str(); }
 	bool is_class(const String &p_class) const;
@@ -397,6 +418,13 @@ public:
 
 	// Notifications go to every class in the hierarchy: base class first, or last when reversed.
 	void notification(int p_what, bool p_reversed = false);
+
+	// Set by ClassDB::instantiate() for an extension class's object.
+	ObjectExtension *get_extension() const { return _extension; }
+	void *get_extension_instance() const { return _extension_instance; }
+	void _set_extension(ObjectExtension *p_extension, void *p_instance);
+	// Frees the extension's data, and the object becomes a plain object of its engine class.
+	void _clear_extension();
 
 	void set_script_instance(ScriptInstance *p_instance);
 	ScriptInstance *get_script_instance() const { return _script_instance; }

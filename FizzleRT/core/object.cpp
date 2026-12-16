@@ -193,6 +193,8 @@ Object::Object() :
 		_signals(NULL),
 		_metadata(NULL),
 		_script_instance(NULL),
+		_extension(NULL),
+		_extension_instance(NULL),
 		_block_signals(false),
 		_predelete_ok(false),
 		_is_ref_counted(false) {
@@ -200,6 +202,7 @@ Object::Object() :
 }
 
 Object::~Object() {
+	_clear_extension();
 	if (_script_instance) {
 		delete _script_instance;
 		_script_instance = NULL;
@@ -775,13 +778,36 @@ Variant Object::_emit_signal_bind(const Variant **p_args, int p_argcount, CallEr
 // Notifications
 
 void Object::notification(int p_what, bool p_reversed) {
+	// Order (reversed: the other way round): engine classes, the extension class, the script.
 	if (p_reversed && _script_instance) {
 		_script_instance->notification(p_what, p_reversed);
 	}
+	if (p_reversed && _extension) {
+		_extension->notification(_extension_instance, p_what, p_reversed);
+	}
 	_notificationv(p_what, p_reversed);
+	if (!p_reversed && _extension) {
+		_extension->notification(_extension_instance, p_what, p_reversed);
+	}
 	if (!p_reversed && _script_instance) {
 		_script_instance->notification(p_what, p_reversed);
 	}
+}
+
+void Object::_set_extension(ObjectExtension *p_extension, void *p_instance) {
+	_extension = p_extension;
+	_extension_instance = p_instance;
+}
+
+void Object::_clear_extension() {
+	if (!_extension) {
+		return;
+	}
+	ObjectExtension *ext = _extension;
+	void *instance = _extension_instance;
+	_extension = NULL;
+	_extension_instance = NULL;
+	ext->free_instance(instance);
 }
 
 void Object::set_script_instance(ScriptInstance *p_instance) {
@@ -797,6 +823,12 @@ String Object::to_string() {
 		bool valid = false;
 		String s = _script_instance->to_string(&valid);
 		if (valid) {
+			return s;
+		}
+	}
+	if (_extension) {
+		String s;
+		if (_extension->to_string(_extension_instance, s)) {
 			return s;
 		}
 	}

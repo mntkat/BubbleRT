@@ -54,9 +54,12 @@ public:
 		OrderedHashMap<StringName, PropertySetGet> property_setget;
 		OrderedHashMap<StringName, int64_t> constant_map;
 		OrderedHashMap<StringName, StringName> constant_enum; // Constant -> its enum's name.
+		// Set for a class registered by a native extension, which owns it.
+		ObjectExtension *extension;
+		bool abstract_extension;
 
 		ClassInfo() :
-				inherits_ptr(NULL), creation_func(NULL), disabled(false) {}
+				inherits_ptr(NULL), creation_func(NULL), disabled(false), extension(NULL), abstract_extension(false) {}
 	};
 
 private:
@@ -88,6 +91,19 @@ public:
 	}
 
 	static void _add_class(const StringName &p_class, const StringName &p_inherits);
+
+	// Classes of native extensions. An extension class's parent is an engine class (not
+	// another extension class); its objects are created as the nearest instantiable engine
+	// ancestor, then given the extension's instance data.
+	static Error register_extension_class(const StringName &p_class, const StringName &p_parent, ObjectExtension *p_extension,
+			bool p_abstract);
+	// Removes the class with its methods, properties, signals and constants. Fails while other
+	// classes inherit from it.
+	static Error unregister_extension_class(const StringName &p_class);
+	static bool is_extension_class(const StringName &p_class);
+	// Adds a method made outside _bind_methods() (an extension's) to its instance class.
+	static MethodBind *bind_method_custom(MethodBind *p_bind, const MethodDefinition &p_definition,
+			const std::vector<Variant> &p_defaults);
 
 	// Classes.
 	static bool class_exists(const StringName &p_class);

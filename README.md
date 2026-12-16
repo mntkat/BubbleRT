@@ -4,7 +4,7 @@ A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows. I
 Visual C++ 2008 (C++03), uses Lua 5.1, and only needs KERNEL32.dll (subsystem 5.00, so Windows
 2000 and later). SDL 1.2 is in the tree but not wired in yet.
 
-It has five parts:
+It has six parts:
 
 - **`FizzleRT/core`**: a Godot-style Variant and Object system: Variant (Godot 4 type numbers),
   Array, Dictionary, StringName, Vector2/Vector2i/Rect2/Rect2i/Color, Object, RefCounted
@@ -16,6 +16,8 @@ It has five parts:
   Haxe externs and fizzle foreign classes line up. `LuaRuntime` owns a state.
 - **`FizzleRT/io`**: Sunaba's IoInterface system (see below). Apps reach their files
   through URL roots such as `app://` and `user://`.
+- **`FizzleRT/extension`**: native extensions in the manner of Godot's GDExtension: DLLs,
+  written in C against `fizzlert_extension.h`, that add classes to the engine (see below).
 - **`FizzleRT/project`**: a gamepak-style build system. A `.fzproj` file is packed into an
   `.fzx` (app) or `.fzl` (library), and those packages are run.
 - **`FizzleRT/main.cpp`**: the `FizzleRT` command line.
@@ -28,7 +30,8 @@ It has five parts:
 
 `build.bat` finds Visual Studio 2008 itself, compiles Lua as C++ (`/TP`, so a Lua error
 unwinds C++ destructors), and writes `build\FizzleRT.exe` and `build\fizzlert_tests.exe`.
-It also copies the fizzle compiler (`..\fizzle\bin\fizzle.lua`) next to the exe and builds the
+It also builds the sample native extension (`tests\extensions\sample`) into
+`build\test_extensions` for the tests, copies the fizzle compiler (`..\fizzle\bin\fizzle.lua`) next to the exe and builds the
 core library (`lib\fizzlert`) into `build\libraries\fizzlert.fzl`. `build.bat
 debug` makes a debug build. You can also open `FizzleRT.sln` in Visual Studio 2008 and build
 it there: the project is a console app with the same sources and settings.
@@ -165,6 +168,97 @@ p:connect("died", function() print("died") end)
 
 From fizzle, use the core library below.
 
+## Native extensions
+
+A native extension is a DLL that adds classes to the engine at run time, in the manner of
+Godot's GDExtension. Its classes are used exactly like built-in ones: from Lua with
+`NativeObject.new` / `NativeReference.new`, from fizzle through the core library, and from
+C++ through `ClassDB`.
+
+**The interface** is `FizzleRT/extension/fizzlert_extension.h`, a plain C (C89) header, so an
+extension can be built with any compiler, including the Visual C++ 2008 that builds FizzleRT.
+Nothing crosses it but pointers, integers and doubles: engine values (Variants) and objects
+are opaque pointers, and strings are UTF-8, copied into buffers the extension provides.
+
+- **The entry symbol** is given `get_proc_address`, which finds the engine's functions by
+  name. Each one has a typedef named after it: `"variant_set_int"` is an
+  `FZInterfaceVariantSetInt`. The entry symbol then fills in an `FZInitialization` with
+  `initialize` and `deinitialize` callbacks.
+- **Initialization levels:** `FZ_INITIALIZATION_CORE` runs once the core classes exist (register
+  your classes here). `FZ_INITIALIZATION_SCRIPT` runs once the Lua and IO classes exist too.
+  At shutdown they run in reverse order.
+- **What an extension can do:**
+  - Register classes (`classdb_register_class`) whose parent is an engine class such as
+    `Object` or `RefCounted`. The engine creates the parent object and asks the extension for
+    its instance data (`create_instance_func`), then frees that data when the object goes
+    (`free_instance_func`). Notifications and `to_string` are optional callbacks.
+  - Register on those classes: methods (with argument types, default values, `STATIC`,
+    `CONST` and `VARARG` flags), properties, signals and integer constants.
+  - Use Variants, arrays and dictionaries; call, get, set and emit signals on any object;
+    instantiate engine classes; and register engine singletons (`NativeObject.getService`).
+
+```c
+static void m_add(void *ud, FZClassInstancePtr self, const FZConstVariantPtr *args, FZInt argc,
+		FZVariantPtr r_return, FZCallError *r_error) {
+	Counter *c = (Counter *)self;
+	c->value += variant_as_int(args[0]);
+	variant_set_int(r_return, c->value);
+}
+...
+classdb_register_class(library, "SampleCounter", "RefCounted", &info);
+m = method("add", m_add, 1, amount_names, int_type, 1, FZ_VARIANT_TYPE_INT);
+classdb_register_method(library, "SampleCounter", &m);
+```
+
+`tests/extensions/sample/sample.c` is a complete extension that uses all of this.
+
+**A `.fzext` file** describes an extension. It uses INI syntax, like Godot's `.gdextension`:
+
+```ini
+[configuration]
+entry_symbol = "sample_extension_init"
+compatibility_minimum = "1.0"
+
+[libraries]
+windows.x86_32 = "bin/sample.dll"        ; relative to the .fzext ("res://" means the same)
+windows.debug = "bin/sample_debug.dll"
+
+[dependencies]
+windows = ["bin/helper.dll"]             ; more DLLs to copy out of a package with it
+```
+
+A `[libraries]` key is a set of dot-separated tags: `windows`, `x86_32` (`x86_64` in a 64-bit
+build), and `debug` or `release`. The entry whose tags all apply and are most in number wins.
+
+**Where extensions are loaded from:**
+
+- **Installed:** every `.fzext` in the `extensions` folder next to `FizzleRT.exe`, or in
+  `%FIZZLERT_EXTENSIONS%`, including subfolders. They are loaded at startup, before any
+  initialization level runs.
+- **The command line:** `FizzleRT --ext my.fzext run app.fzx`. The `--ext` options come before
+  the command, and there may be several.
+- **Packages:** an app or library package (`.fzx`/`.fzl`) can contain `.fzext` files and their
+  DLLs. DLLs can only be loaded from disk, so they are first copied to a temporary folder,
+  together with their `[dependencies]`, so the library finds them there. Such an extension
+  runs the levels already reached at once, and it is unloaded, and its folder deleted, when
+  the app finishes.
+
+**Unloading:** at shutdown, or when an app's extension is unloaded, the engine runs the
+deinitialization levels, then unregisters any classes the extension left registered. An
+object of an extension class that is still alive then loses its extension data: it becomes a
+plain object of its engine class, and a warning is printed. Scripts can list the loaded
+extensions (`NativeExtensionManager.get_loaded_extensions()`, `get_extension(path)`, which
+returns a `NativeExtension` with `get_class_list()` and so on). Scripts cannot load native code
+themselves.
+
+**Limits:**
+
+- An extension class must extend an engine class, not another extension class.
+- Only Windows is supported. A class name can only be registered once, so two extensions (or
+  two copies of one) cannot both register the same class.
+- An extension class's objects are made by name (`ClassDB::instantiate`, as scripts do). In
+  C++, `memnew(RefCounted)` always makes a plain `RefCounted`.
+
 ## The core library (fizzlert)
 
 `lib\fizzlert` is FizzleRT's core library, as libsunaba's `sunaba.core` and `sunaba.io`
@@ -225,6 +319,12 @@ other `BaseObject`s):
 `tests/lua/*.lua` against the bindings, then builds and runs the sample projects in
 `tests/projects`: a Lua app, which uses `__ioManager` with a library (`hello_lib.fzl`) and
 `user://`, and a fizzle app on the core library.
+
+The native extension tests load the sample extension as an installed one
+(`build\test_extensions`). They use its classes from C++ (`ClassDB`) and from Lua
+(`tests/lua/test_extension.lua`). They also run `tests/projects/hello_ext`, an app package that
+carries its own build of the sample, and check unloading and objects that outlive their
+extension. Without the DLLs, these tests are skipped.
 
 ## Not done yet
 

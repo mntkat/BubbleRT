@@ -4,9 +4,13 @@
 //   FizzleRT run <app.fzx> [--lib <lib.fzl>]... [-- args...]
 //   FizzleRT info <package>                          print a package's header and files
 //   FizzleRT <app.fzx | file.fz | file.lua> [args...]
+//
+// Before the command, `--ext <file.fzext>` (any number of times) loads a native extension, in
+// addition to the installed ones (the "extensions" folder next to the executable).
 
 #include "core/register_core_types.h"
 #include "core/string_utils.h"
+#include "extension/native_extension.h"
 #include "io/io_manager.h"
 #include "project/app.h"
 #include "project/project.h"
@@ -22,7 +26,10 @@ static const char *USAGE =
 		"  FizzleRT build <project.fzproj> [-o <output>]   pack a project into .fzx (app) or .fzl (library)\n"
 		"  FizzleRT run <app.fzx> [--lib <lib.fzl>]... [-- args...]\n"
 		"  FizzleRT info <package.fzx|.fzl>\n"
-		"  FizzleRT <app.fzx | file.fz | file.lua> [args...]\n";
+		"  FizzleRT <app.fzx | file.fz | file.lua> [args...]\n"
+		"\n"
+		"options (before the command):\n"
+		"  --ext <file.fzext>   load a native extension (also: the extensions folder next to FizzleRT.exe)\n";
 
 static int cmd_build(int argc, char **argv) {
 	String project, output;
@@ -104,10 +111,37 @@ static int dispatch(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+	// Leading --ext options, taken out of the argument list.
+	std::vector<String> ext_files;
+	std::vector<char *> rest;
+	rest.push_back(argv[0]);
+	int i = 1;
+	for (; i + 1 < argc && strcmp(argv[i], "--ext") == 0; i += 2) {
+		ext_files.push_back(argv[i + 1]);
+	}
+	for (; i < argc; i++) {
+		rest.push_back(argv[i]);
+	}
+	rest.push_back(NULL);
+
 	register_core_types();
+	register_extension_types();
+	NativeExtensionManager::load_installed();
+	bool ext_ok = true;
+	for (size_t e = 0; e < ext_files.size(); e++) {
+		if (NativeExtensionManager::load_extension(ext_files[e]).is_null()) {
+			fprintf(stderr, "Cannot load the native extension %s\n", ext_files[e].c_str());
+			ext_ok = false;
+		}
+	}
+	NativeExtensionManager::initialize_extensions(FZ_INITIALIZATION_CORE);
 	register_lua_script_types();
 	register_io_types();
-	int code = dispatch(argc, argv);
+	NativeExtensionManager::initialize_extensions(FZ_INITIALIZATION_SCRIPT);
+
+	int code = ext_ok ? dispatch((int)rest.size() - 1, &rest[0]) : 1;
+
+	NativeExtensionManager::unload_all();
 	unregister_core_types();
 	return code;
 }

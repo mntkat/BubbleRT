@@ -43,6 +43,7 @@ if not exist "%OBJ%\core" mkdir "%OBJ%\core"
 if not exist "%OBJ%\script" mkdir "%OBJ%\script"
 if not exist "%OBJ%\project" mkdir "%OBJ%\project"
 if not exist "%OBJ%\io" mkdir "%OBJ%\io"
+if not exist "%OBJ%\extension" mkdir "%OBJ%\extension"
 if not exist "%OBJ%\main" mkdir "%OBJ%\main"
 
 echo Compiling Lua 5.1...
@@ -64,6 +65,9 @@ if not exist "%OBJ%\script\lua_runtime.obj" exit /b 1
 echo Compiling io...
 cl %CFLAGS% /Fo"%OBJ%\io\\" "%SRC%\io\*.cpp" | findstr /V /R /C:"^[a-zA-Z_0-9]*\.cpp$"
 if not exist "%OBJ%\io\io_manager.obj" exit /b 1
+echo Compiling extension...
+cl %CFLAGS% /Fo"%OBJ%\extension\\" "%SRC%\extension\*.cpp" | findstr /V /R /C:"^[a-zA-Z_0-9]*\.cpp$"
+if not exist "%OBJ%\extension\native_extension.obj" exit /b 1
 echo Compiling project...
 cl %CFLAGS% /Fo"%OBJ%\project\\" "%SRC%\project\*.cpp" | findstr /V /R /C:"^[a-zA-Z_0-9]*\.cpp$"
 if not exist "%OBJ%\project\project.obj" exit /b 1
@@ -71,7 +75,7 @@ cl %CFLAGS% /Fo"%OBJ%\main\\" "%SRC%\main.cpp" "%ROOT%tests\test_main.cpp" | fin
 if not exist "%OBJ%\main\main.obj" exit /b 1
 
 echo Linking...
-lib /nologo /out:"%OBJ%\fizzlert.lib" "%OBJ%\lua\*.obj" "%OBJ%\core\*.obj" "%OBJ%\script\*.obj" "%OBJ%\io\*.obj" "%OBJ%\project\*.obj"
+lib /nologo /out:"%OBJ%\fizzlert.lib" "%OBJ%\lua\*.obj" "%OBJ%\core\*.obj" "%OBJ%\script\*.obj" "%OBJ%\io\*.obj" "%OBJ%\extension\*.obj" "%OBJ%\project\*.obj"
 if errorlevel 1 exit /b 1
 link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\FizzleRT.exe" "%OBJ%\main\main.obj" "%OBJ%\fizzlert.lib"
 if errorlevel 1 exit /b 1
@@ -85,6 +89,20 @@ rem The core fizzle library (lib\fizzlert), installed where every app and build 
 if not exist "%OUT%\libraries" mkdir "%OUT%\libraries"
 "%OUT%\FizzleRT.exe" build "%ROOT%lib\fizzlert\fizzlert.fzproj" -o "%OUT%\libraries\fizzlert.fzl"
 if errorlevel 1 (echo Building the fizzlert library failed. & exit /b 1)
+
+rem The sample native extension (tests\extensions\sample), plain C against fizzlert_extension.h:
+rem test_extensions\sample is loaded by the tests as an installed extension, and sample_pkg.dll
+rem (its classes named Pkg...) goes into a test app package.
+set EXTOUT=%OUT%\test_extensions
+if not exist "%EXTOUT%\sample\bin" mkdir "%EXTOUT%\sample\bin"
+if not exist "%OBJ%\sample" mkdir "%OBJ%\sample"
+set EXTFLAGS=/nologo /LD /W3 /TC /D_CRT_SECURE_NO_WARNINGS /I"%SRC%\extension"
+if "%MODE%"=="debug" (set EXTFLAGS=%EXTFLAGS% /Od /MTd /D_DEBUG) else (set EXTFLAGS=%EXTFLAGS% /O2 /MT /DNDEBUG)
+cl %EXTFLAGS% /Fo"%OBJ%\sample\\" /Fe"%EXTOUT%\sample\bin\sample.dll" "%ROOT%tests\extensions\sample\sample.c" >"%OBJ%\sample.log"
+if errorlevel 1 (type "%OBJ%\sample.log" & exit /b 1)
+cl %EXTFLAGS% /DSAMPLE_PREFIX=\"Pkg\" /Fo"%OBJ%\sample\\" /Fe"%EXTOUT%\sample_pkg.dll" "%ROOT%tests\extensions\sample\sample.c" >"%OBJ%\sample.log"
+if errorlevel 1 (type "%OBJ%\sample.log" & exit /b 1)
+copy /y "%ROOT%tests\extensions\sample\sample.fzext" "%EXTOUT%\sample\sample.fzext" >nul
 
 echo Built %OUT%\FizzleRT.exe
 

@@ -1,0 +1,8 @@
+; A native extension inside an app package. The test copies sample_pkg.dll (the sample
+; extension with its classes named Pkg...) into ext/bin before building the package.
+[configuration]
+entry_symbol = "sample_extension_init"
+compatibility_minimum = "1.0"
+
+[libraries]
+windows = "bin/sample_pkg.dll"

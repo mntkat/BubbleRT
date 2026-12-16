@@ -1,0 +1,7 @@
+; The sample extension, as the tests install it (build\test_extensions\sample).
+[configuration]
+entry_symbol = "sample_extension_init"
+compatibility_minimum = "1.0"
+
+[libraries]
+windows.x86_32 = "bin/sample.dll"

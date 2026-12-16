@@ -432,6 +432,22 @@
 			</File>
 		</Filter>
 		<Filter
+			Name="extension"
+			>
+			<File
+				RelativePath=".\extension\fizzlert_extension.h"
+				>
+			</File>
+			<File
+				RelativePath=".\extension\native_extension.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\extension\native_extension.h"
+				>
+			</File>
+		</Filter>
+		<Filter
 			Name="project"
 			>
 			<File

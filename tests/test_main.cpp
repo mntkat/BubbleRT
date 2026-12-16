@@ -5,6 +5,8 @@
 //   fizzlert_tests.exe <path to the tests folder>
 
 #include "../FizzleRT/core/class_db.h"
+#include "../FizzleRT/core/engine.h"
+#include "../FizzleRT/extension/native_extension.h"
 #include "../FizzleRT/core/json.h"
 #include "../FizzleRT/core/message_queue.h"
 #include "../FizzleRT/core/ref_counted.h"
@@ -292,6 +294,140 @@ static int run_lua_tests(const String &p_dir) {
 	return failed;
 }
 
+// Native extension tests
+
+static void test_extension_config() {
+	NativeExtensionConfig c;
+	String msg;
+	CHECK(c.parse("; comment\n[configuration]\nentry_symbol = \"init\"\ncompatibility_minimum = \"1.0\"\n"
+				  "[libraries]\nwindows = \"any.dll\"\nwindows.x86_32 = \"x86.dll\"\nlinux.x86_64 = \"libx.so\"\n"
+				  "windows.x86_64 = \"x64.dll\"\n[dependencies]\nwindows = [\"a.dll\", \"b.dll\"]\n",
+				  msg) == OK);
+	CHECK_EQ(c.entry_symbol, "init");
+	CHECK_EQ(c.compatibility_minimum, "1.0");
+	CHECK_EQ(c.library, sizeof(void *) == 8 ? "x64.dll" : "x86.dll"); // the best-matching tags win
+	CHECK_EQ((int)c.dependencies.size(), 2);
+	CHECK_EQ(c.dependencies[1], "b.dll");
+
+	NativeExtensionConfig none;
+	CHECK(none.parse("[configuration]\nentry_symbol = \"init\"\n[libraries]\nlinux = \"x.so\"\n", msg) == OK);
+	CHECK(none.library.empty());
+	NativeExtensionConfig bad;
+	CHECK(bad.parse("[libraries]\nwindows = \"x.dll\"\n", msg) == ERR_PARSE_ERROR); // no entry_symbol
+	CHECK(bad.parse("[configuration\n", msg) == ERR_PARSE_ERROR);
+}
+
+static int sample_live() {
+	CallError err;
+	return (int)ClassDB::class_call_static("SampleCounter", "live_count", NULL, 0, err).as_int();
+}
+
+// The sample extension, loaded as an installed extension by main().
+static void test_extension_classes() {
+	CHECK(ClassDB::class_exists("SampleCounter"));
+	CHECK(ClassDB::is_extension_class("SampleCounter"));
+	CHECK(!ClassDB::is_extension_class("RefCounted"));
+	CHECK_EQ(ClassDB::get_parent_class("SampleCounter"), StringName("RefCounted"));
+	CHECK(ClassDB::can_instantiate("SampleCounter"));
+	int live = sample_live(); // the SampleService singleton is one
+
+	{
+		Ref<RefCounted> c = Ref<RefCounted>(Object::cast_to<RefCounted>(ClassDB::instantiate("SampleCounter")));
+		CHECK(c.is_valid());
+		CHECK_EQ(c->get_class(), "SampleCounter");
+		CHECK_EQ(c->get_native_class_name(), StringName("RefCounted"));
+		CHECK(c->is_class("RefCounted"));
+		CHECK(c->get_extension_instance() != NULL);
+		CHECK_EQ(sample_live(), live + 1);
+		CHECK_EQ(c->call("add"), 1); // default argument
+		CHECK_EQ(c->call("add", 5), 6);
+		CHECK_EQ(c->call("add", 1000), 100); // capped at MAX_VALUE
+		CHECK_EQ(c->get("value"), 100);
+		c->set("value", 3);
+		CHECK_EQ(c->call("get_value"), 3);
+		CHECK_EQ(c->to_string(), "<SampleCounter 3>");
+		CHECK(c->has_method("greet"));
+		CHECK_EQ(c->call("greet", "Ann"), "Hello, Ann from SampleCounter");
+		CHECK_EQ(c->call("sum", 1, 2.5), 3.5);
+		CHECK_EQ(c->call("make_list", 3).as_array().size(), 3);
+		Dictionary d = c->call("to_dictionary").as_dictionary();
+		CHECK_EQ(d.get("value"), 3);
+		CHECK_EQ(c->call("count_keys", d), 2);
+
+		// argument checks: types given at registration, and the extension's own (sum)
+		CallError err;
+		Variant text("x");
+		const Variant *args[1] = { &text };
+		c->callp("add", args, 1, err);
+		CHECK_EQ((int)err.error, (int)CallError::CALL_ERROR_INVALID_ARGUMENT);
+		c->callp("sum", args, 1, err);
+		CHECK_EQ((int)err.error, (int)CallError::CALL_ERROR_INVALID_ARGUMENT);
+		c->callp("get_value", args, 1, err);
+		CHECK_EQ((int)err.error, (int)CallError::CALL_ERROR_TOO_MANY_ARGUMENTS);
+
+		// static methods, constants, signals
+		Variant x(21);
+		const Variant *xa[1] = { &x };
+		CHECK_EQ(ClassDB::class_call_static("SampleCounter", "twice", xa, 1, err), 42);
+		CHECK_EQ(ClassDB::get_integer_constant("SampleCounter", "MAX_VALUE"), 100);
+		CHECK_EQ(ClassDB::get_integer_constant("SampleCounter", "MODE_DOWN"), 1);
+		CHECK(ClassDB::has_signal("SampleCounter", "changed"));
+		TestNode *node = memnew(TestNode);
+		CHECK(c->connect("changed", Callable(node, "set_health")) == OK);
+		c->call("set_value", 42);
+		CHECK_EQ(node->call("get_health"), 42);
+
+		// objects in and out
+		Ref<RefCounted> other = Ref<RefCounted>(Object::cast_to<RefCounted>(ClassDB::instantiate("SampleCounter")));
+		other->set("value", 8);
+		CHECK_EQ(c->call("absorb", other), 50);
+		CHECK_EQ(c->call("call_on", other, "add", 2), 10);
+		CHECK_EQ(c->call("call_on", node, "get_health", Variant()).get_type(), Variant::NIL); // wrong argument count
+		memdelete(node);
+	}
+	CHECK_EQ(sample_live(), live); // freed with their last reference
+
+	// a plain Object class
+	Object *t = ClassDB::instantiate("SampleTally");
+	CHECK(t && t->get_class() == "SampleTally");
+	t->call("bump");
+	CHECK_EQ(t->call("bump"), 2);
+	memdelete(t);
+	CHECK_EQ(sample_live(), live);
+
+	// the singleton, and what the manager knows
+	Object *service = Engine::get_singleton_object("SampleService");
+	CHECK(service && service->get_class() == "SampleCounter");
+	CHECK_EQ(service ? service->get("value") : Variant(), 7);
+	Array loaded = NativeExtensionManager::get_loaded_extensions();
+	CHECK_EQ(loaded.size(), 1);
+	Ref<NativeExtension> ext = NativeExtensionManager::get_extension(loaded.get(0).as_string());
+	CHECK(ext.is_valid() && ext->is_loaded());
+	CHECK_EQ(ext->get_initialization_level(), (int)FZ_INITIALIZATION_SCRIPT);
+	CHECK(ext->get_class_list().has("SampleTally"));
+
+	// an extension class cannot extend another one (expected ERROR print)
+	struct Dummy : public ObjectExtension {
+		void *create_instance(Object *) { return NULL; }
+		void free_instance(void *) {}
+	} dummy;
+	CHECK(ClassDB::register_extension_class("Bad", "SampleCounter", &dummy, false) == ERR_INVALID_PARAMETER);
+	CHECK(!ClassDB::class_exists("Bad"));
+	printf("ok   native extension tests\n");
+}
+
+static void copy_tree(const String &p_from, const String &p_to) {
+	std::vector<String> files;
+	fs_list_files(p_from, files);
+	for (size_t i = 0; i < files.size(); i++) {
+		String data;
+		fs_make_dir(path_get_base_dir(p_to + "/" + files[i]));
+		if (fs_read_file(p_from + "/" + files[i], data)) {
+			fs_write_file(p_to + "/" + files[i], data);
+		}
+	}
+}
+
 // IoInterface tests
 
 static void test_io(const String &p_tmp) {
@@ -407,8 +543,14 @@ static void test_project(const String &p_dir, const String &p_name, const String
 int main(int argc, char **argv) {
 	String tests = argc > 1 ? str_replace(argv[1], "\\", "/") : String("tests");
 	register_core_types();
+	register_extension_types();
+	// The sample extension, built into test_extensions next to this program, is installed.
+	_putenv((String("FIZZLERT_EXTENSIONS=") + fs_get_exe_dir() + "/test_extensions").c_str());
+	NativeExtensionManager::load_installed();
+	NativeExtensionManager::initialize_extensions(FZ_INITIALIZATION_CORE);
 	register_lua_script_types();
 	register_io_types();
+	NativeExtensionManager::initialize_extensions(FZ_INITIALIZATION_SCRIPT);
 	ClassDB::register_class<TestNode>();
 	ClassDB::register_class<TestRes>();
 	ClassDB::register_class<Counter>();
@@ -423,7 +565,14 @@ int main(int argc, char **argv) {
 	test_object();
 	test_json();
 	test_zip_and_msgpack(tmp);
+	test_extension_config();
 	printf("ok   C++ tests\n");
+	if (ClassDB::class_exists("SampleCounter")) {
+		test_extension_classes();
+	} else {
+		printf("skip native extension tests (the sample extension is not in %s)\n",
+				NativeExtensionManager::get_installed_dir().c_str());
+	}
 	run_lua_tests(tests + "/lua");
 	CHECK_EQ(TestRes::live, 0); // NativeReferences released when Lua collects them.
 	test_io(tmp);
@@ -432,7 +581,49 @@ int main(int argc, char **argv) {
 	test_project(tests + "/projects", "hello_lua", tmp, false, std::vector<String>(1, lib));
 	test_project(tests + "/projects", "hello_fizzle", tmp, true);
 
+	// An app package with its own extension: hello_ext, with the Pkg build of the sample.
+	String pkg_dll = fs_get_exe_dir() + "/test_extensions/sample_pkg.dll";
+	if (fs_file_exists(pkg_dll)) {
+		String dir = tmp + "/projects";
+		fs_remove_dir(dir + "/hello_ext");
+		copy_tree(tests + "/projects/hello_ext", dir + "/hello_ext");
+		String dll;
+		fs_read_file(pkg_dll, dll);
+		fs_make_dir(dir + "/hello_ext/assets/ext/bin");
+		fs_write_file(dir + "/hello_ext/assets/ext/bin/sample_pkg.dll", dll);
+		Object *orphan = NULL;
+		ObjectID orphan_id;
+		{
+			test_project(dir, "hello_ext", tmp, false);
+			// (The host has been destroyed: its extension is unloaded.)
+		}
+		CHECK(!ClassDB::class_exists("PkgSampleCounter"));
+		CHECK(!Engine::has_singleton("PkgSampleService"));
+		CHECK_EQ(NativeExtensionManager::get_loaded_extensions().size(), 1);
+
+		// An object that outlives its extension becomes a plain object of its engine class
+		// (expected WARNING print).
+		{
+			AppHost host;
+			CHECK(host.load(build_project(dir, "hello_ext", tmp), std::vector<String>()) == OK);
+			orphan = ClassDB::instantiate("PkgSampleTally");
+			CHECK(orphan && orphan->get_class() == "PkgSampleTally");
+			orphan_id = orphan ? orphan->get_instance_id() : ObjectID();
+		}
+		CHECK(ObjectDB::get_instance(orphan_id) == orphan);
+		if (orphan) {
+			CHECK(orphan->get_extension() == NULL);
+			CHECK_EQ(orphan->get_class(), "Object");
+			memdelete(orphan);
+		}
+		printf("ok   extension in a package\n");
+	} else {
+		printf("skip extension in a package (no %s)\n", pkg_dll.c_str());
+	}
+
 	CHECK_EQ(TestNode::live, 0);
+	NativeExtensionManager::unload_all();
+	CHECK(!ClassDB::class_exists("SampleCounter"));
 	unregister_core_types();
 	printf("\n%d checks, %d failed\n", checks, failures);
 	return failures ? 1 : 0;

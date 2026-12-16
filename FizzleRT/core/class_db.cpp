@@ -113,8 +113,21 @@ void ClassDB::get_inheriters_from_class(const StringName &p_class, std::vector<S
 	}
 }
 
+// The engine class an extension class's objects are made as: its nearest instantiable ancestor.
+static ClassDB::ClassInfo *_native_base(ClassDB::ClassInfo *p_ci) {
+	for (ClassDB::ClassInfo *ci = p_ci->inherits_ptr; ci; ci = ci->inherits_ptr) {
+		if (!ci->extension && ci->creation_func) {
+			return ci;
+		}
+	}
+	return NULL;
+}
+
 bool ClassDB::can_instantiate(const StringName &p_class) {
 	ClassInfo *ci = _get_class(p_class);
+	if (ci && ci->extension) {
+		return !ci->disabled && !ci->abstract_extension && _native_base(ci);
+	}
 	return ci && ci->creation_func && !ci->disabled;
 }
 
@@ -122,8 +135,64 @@ Object *ClassDB::instantiate(const StringName &p_class) {
 	ClassInfo *ci = _get_class(p_class);
 	ERR_FAIL_COND_V_MSG(!ci, NULL, "Class '" + p_class.str() + "' doesn't exist.");
 	ERR_FAIL_COND_V_MSG(ci->disabled, NULL, "Class '" + p_class.str() + "' is disabled.");
+	if (ci->extension) {
+		ERR_FAIL_COND_V_MSG(ci->abstract_extension, NULL, "Class '" + p_class.str() + "' is abstract.");
+		ClassInfo *base = _native_base(ci);
+		ERR_FAIL_COND_V_MSG(!base, NULL, "Class '" + p_class.str() + "' has no engine class to be made as.");
+		Object *obj = base->creation_func();
+		void *instance = ci->extension->create_instance(obj);
+		obj->_set_extension(ci->extension, instance);
+		return obj;
+	}
 	ERR_FAIL_COND_V_MSG(!ci->creation_func, NULL, "Class '" + p_class.str() + "' can't be instantiated.");
 	return ci->creation_func();
+}
+
+Error ClassDB::register_extension_class(const StringName &p_class, const StringName &p_parent, ObjectExtension *p_extension,
+		bool p_abstract) {
+	ERR_FAIL_COND_V_MSG(p_class.is_empty(), ERR_INVALID_PARAMETER, "An extension class needs a name.");
+	ERR_FAIL_COND_V_MSG(_classes().has(p_class), ERR_ALREADY_EXISTS, "Class '" + p_class.str() + "' already exists.");
+	ClassInfo *parent = _get_class(p_parent);
+	ERR_FAIL_COND_V_MSG(!parent, ERR_INVALID_PARAMETER,
+			"Parent class '" + p_parent.str() + "' of extension class '" + p_class.str() + "' doesn't exist.");
+	ERR_FAIL_COND_V_MSG(parent->extension, ERR_INVALID_PARAMETER,
+			"Extension class '" + p_class.str() + "' must extend an engine class, not the extension class '" + p_parent.str() + "'.");
+	_add_class(p_class, p_parent);
+	ClassInfo *ci = _get_class(p_class);
+	ci->extension = p_extension;
+	ci->abstract_extension = p_abstract;
+	p_extension->class_name = p_class;
+	return OK;
+}
+
+Error ClassDB::unregister_extension_class(const StringName &p_class) {
+	ClassInfo *ci = _get_class(p_class);
+	ERR_FAIL_COND_V_MSG(!ci || !ci->extension, ERR_INVALID_PARAMETER, "'" + p_class.str() + "' is not an extension class.");
+	OrderedHashMap<StringName, ClassInfo *> &classes = _classes();
+	for (int i = classes.first(); i != -1; i = classes.next(i)) {
+		ERR_FAIL_COND_V_MSG(classes.value_at(i)->inherits_ptr == ci, ERR_BUSY,
+				"Can't unregister '" + p_class.str() + "': class '" + classes.key_at(i).str() + "' inherits from it.");
+	}
+	for (int j = ci->method_map.first(); j != -1; j = ci->method_map.next(j)) {
+		delete ci->method_map.value_at(j);
+	}
+	classes.erase(p_class);
+	delete ci;
+	return OK;
+}
+
+bool ClassDB::is_extension_class(const StringName &p_class) {
+	ClassInfo *ci = _get_class(p_class);
+	return ci && ci->extension;
+}
+
+MethodBind *ClassDB::bind_method_custom(MethodBind *p_bind, const MethodDefinition &p_definition,
+		const std::vector<Variant> &p_defaults) {
+	StringName saved = current_class;
+	current_class = StringName();
+	MethodBind *mb = _bind_method(p_bind, p_definition, p_defaults);
+	current_class = saved;
+	return mb;
 }
 
 void ClassDB::set_class_enabled(const StringName &p_class, bool p_enable) {

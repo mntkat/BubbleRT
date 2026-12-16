@@ -2,6 +2,7 @@
 #ifndef FZ_APP_H
 #define FZ_APP_H
 
+#include "../extension/native_extension.h"
 #include "../io/io_manager.h"
 #include "../script/lua_runtime.h"
 #include "package.h"
@@ -27,7 +28,15 @@ Error library_mount_all(const Ref<IoManager> &p_io, const std::vector<String> &p
 // rootUrl, each library at its own, and a FileSystemIo for the app's data as "user://". The
 // IoManager is the Lua global __ioManager, and every script file is read through it.
 class AppHost {
+	// The native extensions the app's packages brought (.fzext files inside them). Declared
+	// before the runtime, so they are unloaded after the Lua state is closed.
+	struct PackageExtensions {
+		std::vector<Ref<NativeExtension> > list;
+		~PackageExtensions();
+	};
+
 	Ref<IoManager> io; // Declared before the runtime, so it outlives the Lua state.
+	PackageExtensions extensions;
 	PackageHeader header;
 	String user_dir;
 	LuaRuntime runtime;
@@ -46,6 +55,8 @@ public:
 	const PackageHeader &get_header() const { return header; }
 	Ref<IoManager> get_io() const { return io; }
 	LuaRuntime &get_runtime() { return runtime; }
+	// The extensions loaded from the app's and its libraries' packages.
+	const std::vector<Ref<NativeExtension> > &get_extensions() const { return extensions.list; }
 	// Where "user://" is on disk: $FIZZLERT_USER_DIR, else %APPDATA%\FizzleRT, plus
 	// appdata/<app name>/.
 	const String &get_user_dir() const { return user_dir; }

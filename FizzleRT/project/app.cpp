@@ -105,6 +105,12 @@ Error library_mount_all(const Ref<IoManager> &p_io, const std::vector<String> &p
 
 // AppHost
 
+AppHost::PackageExtensions::~PackageExtensions() {
+	for (size_t i = list.size(); i-- > 0;) {
+		NativeExtensionManager::unload_extension(list[i]);
+	}
+}
+
 bool AppHost::_reader(void *p_userdata, const String &p_path, String &r_data) {
 	AppHost *host = static_cast<AppHost *>(p_userdata);
 	String path = str_replace(p_path, "\\", "/");
@@ -134,6 +140,28 @@ Error AppHost::load(const String &p_app_path, const std::vector<String> &p_libra
 	err = library_mount_all(io, p_libraries);
 	if (err != OK) {
 		return err;
+	}
+
+	// Native extensions inside the packages (not in user://, which is mounted below).
+	Array urls = io->get_path_urls();
+	for (int i = 0; i < urls.size(); i++) {
+		Ref<IoInterface> package = io->get_io_interface(urls.get(i).as_string());
+		if (package.is_null() || !Object::cast_to<IoInterfaceZip>(package.ptr())) {
+			continue;
+		}
+		Array files = package->get_file_list_all(String());
+		for (int j = 0; j < files.size(); j++) {
+			String url = files.get(j).as_string();
+			if (!str_ends_with(str_to_lower(url), ".fzext") || NativeExtensionManager::is_extension_loaded(url)) {
+				continue;
+			}
+			Ref<NativeExtension> ext = NativeExtensionManager::load_extension_from_io(package, url);
+			if (ext.is_null()) {
+				print_error("Cannot load the native extension " + url + ".");
+				return ERR_CANT_OPEN;
+			}
+			extensions.list.push_back(ext);
+		}
 	}
 
 	// user:// is the app's own data folder.
