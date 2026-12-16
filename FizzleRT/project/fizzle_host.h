@@ -16,11 +16,11 @@ bool fizzle_load(LuaRuntime &p_runtime, const String &p_compiler_path);
 // Returns false on errors; r_diagnostics gets the errors and warnings text.
 bool fizzle_check(LuaRuntime &p_runtime, const String &p_entry, const String &p_root_url, const String &p_root_dir, String &r_diagnostics);
 
-// Makes fizzle read through the runtime's file reader (fizzlert.readfile), maps p_root_url to
-// the package root, maps each library root, and lets require("Name") find Name.fz.
-bool fizzle_setup_for_package(LuaRuntime &p_runtime, const String &p_root_url, const std::vector<String> &p_library_roots);
+// Makes fizzle read through the runtime's file reader (fizzlert.readfile), so URLs such as
+// "app://Main.fz" are read through the IoManager, and lets require("Name") find Name.fz.
+bool fizzle_setup_for_package(LuaRuntime &p_runtime);
 
-// Compiles and runs p_entry (a .fz file read through the file reader).
+// Compiles and runs p_entry (a .fz file or URL read through the file reader).
 Error fizzle_run(LuaRuntime &p_runtime, const String &p_entry);
 
 #endif

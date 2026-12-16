@@ -42,6 +42,7 @@ if not exist "%OBJ%\lua" mkdir "%OBJ%\lua"
 if not exist "%OBJ%\core" mkdir "%OBJ%\core"
 if not exist "%OBJ%\script" mkdir "%OBJ%\script"
 if not exist "%OBJ%\project" mkdir "%OBJ%\project"
+if not exist "%OBJ%\io" mkdir "%OBJ%\io"
 if not exist "%OBJ%\main" mkdir "%OBJ%\main"
 
 echo Compiling Lua 5.1...
@@ -60,6 +61,9 @@ if not exist "%OBJ%\core\variant.obj" exit /b 1
 echo Compiling script...
 cl %CFLAGS% /Fo"%OBJ%\script\\" "%SRC%\script\*.cpp" | findstr /V /R /C:"^[a-zA-Z_0-9]*\.cpp$"
 if not exist "%OBJ%\script\lua_runtime.obj" exit /b 1
+echo Compiling io...
+cl %CFLAGS% /Fo"%OBJ%\io\\" "%SRC%\io\*.cpp" | findstr /V /R /C:"^[a-zA-Z_0-9]*\.cpp$"
+if not exist "%OBJ%\io\io_manager.obj" exit /b 1
 echo Compiling project...
 cl %CFLAGS% /Fo"%OBJ%\project\\" "%SRC%\project\*.cpp" | findstr /V /R /C:"^[a-zA-Z_0-9]*\.cpp$"
 if not exist "%OBJ%\project\project.obj" exit /b 1
@@ -67,7 +71,7 @@ cl %CFLAGS% /Fo"%OBJ%\main\\" "%SRC%\main.cpp" "%ROOT%tests\test_main.cpp" | fin
 if not exist "%OBJ%\main\main.obj" exit /b 1
 
 echo Linking...
-lib /nologo /out:"%OBJ%\fizzlert.lib" "%OBJ%\lua\*.obj" "%OBJ%\core\*.obj" "%OBJ%\script\*.obj" "%OBJ%\project\*.obj"
+lib /nologo /out:"%OBJ%\fizzlert.lib" "%OBJ%\lua\*.obj" "%OBJ%\core\*.obj" "%OBJ%\script\*.obj" "%OBJ%\io\*.obj" "%OBJ%\project\*.obj"
 if errorlevel 1 exit /b 1
 link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\FizzleRT.exe" "%OBJ%\main\main.obj" "%OBJ%\fizzlert.lib"
 if errorlevel 1 exit /b 1
@@ -76,6 +80,11 @@ if errorlevel 1 exit /b 1
 
 rem The fizzle compiler, from the fizzle repository next to this one, if it is there.
 if not exist "%OUT%\fizzle.lua" if exist "%ROOT%..\fizzle\bin\fizzle.lua" copy /y "%ROOT%..\fizzle\bin\fizzle.lua" "%OUT%\fizzle.lua" >nul
+
+rem The core fizzle library (lib\fizzlert), installed where every app and build finds it.
+if not exist "%OUT%\libraries" mkdir "%OUT%\libraries"
+"%OUT%\FizzleRT.exe" build "%ROOT%lib\fizzlert\fizzlert.fzproj" -o "%OUT%\libraries\fizzlert.fzl"
+if errorlevel 1 (echo Building the fizzlert library failed. & exit /b 1)
 
 echo Built %OUT%\FizzleRT.exe
 

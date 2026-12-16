@@ -3,6 +3,7 @@
 #include "../core/error_macros.h"
 #include "../core/json.h"
 #include "../core/string_utils.h"
+#include "app.h"
 #include "fizzle_host.h"
 #include "fs.h"
 #include "msgpack.h"
@@ -189,6 +190,18 @@ static String fix_output_path(const ProjectFile &p, const String &p_proj_dir, co
 	return p_output + want;
 }
 
+
+// The type check's file reader: URLs ("fizzlert://FizzleRT.fz") through an IoManager with the
+// libraries mounted, anything else from disk.
+static bool check_reader(void *p_userdata, const String &p_path, String &r_data) {
+	IoManager *io = static_cast<IoManager *>(p_userdata);
+	String path = str_replace(p_path, "\\", "/");
+	if (path.find("://") != String::npos) {
+		return io->load_text(path, r_data);
+	}
+	return fs_read_file(p_path, r_data);
+}
+
 Error ProjectBuilder::build(const String &p_project_path, const String &p_output, String *r_output) {
 	String proj_path = fs_absolute(p_project_path);
 	String proj_dir = path_get_base_dir(proj_path);
@@ -233,10 +246,25 @@ Error ProjectBuilder::build(const String &p_project_path, const String &p_output
 			if (verbose) {
 				print_line("Type checking fizzle: " + proj.luabin);
 			}
+			// The libraries the project imports from: its "libraries" entries and the installed ones.
+			Ref<IoManager> io = Ref<IoManager>(memnew(IoManager));
+			std::vector<String> libs;
+			for (size_t i = 0; i < proj.libraries.size(); i++) {
+				String lib = library_resolve(proj.libraries[i], proj_dir);
+				if (lib.empty()) {
+					print_error("Library not found: " + proj.libraries[i] + " (a .fzl path relative to the project, or a name in " + library_get_dir() + ")");
+					return ERR_FILE_NOT_FOUND;
+				}
+				libs.push_back(lib);
+			}
+			if (library_mount_all(io, libs) != OK) {
+				return ERR_CANT_OPEN;
+			}
 			LuaRuntime rt;
 			if (!rt.init() || !fizzle_load(rt, compiler)) {
 				return ERR_CANT_OPEN;
 			}
+			rt.set_file_reader(check_reader, io.ptr());
 			String diagnostics;
 			bool ok = fizzle_check(rt, assets_path + "/" + proj.luabin, proj.root_url, assets_path, diagnostics);
 			if (!diagnostics.empty()) {

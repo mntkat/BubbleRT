@@ -40,25 +40,4 @@ public:
 	String normalize(const String &p_path) const;
 };
 
-// An app and the libraries it uses, as one file system. A library's files are reached
-// through its rootUrl ("mylib://Foo.fz") or under "@lib<N>/"; everything else is the app's.
-class PackageSet {
-	std::vector<Package *> packages; // [0] is the app.
-	FZ_DISALLOW_COPY(PackageSet)
-
-public:
-	PackageSet() {}
-	~PackageSet();
-
-	Error open_app(const String &p_path);
-	Error add_library(const String &p_path);
-	Package *get_app() const { return packages.empty() ? NULL : packages[0]; }
-	int get_library_count() const { return packages.size() > 0 ? (int)packages.size() - 1 : 0; }
-	Package *get_library(int p_index) const { return packages[p_index + 1]; }
-
-	bool read_file(const String &p_path, String &r_data) const;
-	// For LuaRuntime::set_file_reader (p_userdata is the PackageSet).
-	static bool reader(void *p_userdata, const String &p_path, String &r_data);
-};
-
 #endif

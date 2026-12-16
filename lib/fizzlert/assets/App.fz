@@ -1,0 +1,31 @@
+// The running app, as libsunaba's App statics.
+namespace FizzleRT;
+
+using FizzleRT.Core;
+using FizzleRT.IO;
+
+class App {
+	private static var ioManager : IoManager;
+
+	// The app's file system: app://, user://, library roots and anything registered.
+	static get io() : IoManager {
+		if (ioManager == null) {
+			ioManager = new IoManager(Host.getIoManager());
+		}
+		return ioManager;
+	}
+
+	static get name() : String {
+		return Host.getAppName();
+	}
+
+	// "executable" or "library".
+	static get type() : String {
+		return Host.getAppType();
+	}
+
+	// The command-line arguments after the package.
+	static get args() : Array<String> {
+		return Convert.toStringArray(Host.getArgs());
+	}
+}

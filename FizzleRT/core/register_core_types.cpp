@@ -2,12 +2,14 @@
 
 #include "class_db.h"
 #include "engine.h"
+#include "json_object.h"
 #include "message_queue.h"
 #include "ref_counted.h"
 
 void register_core_types() {
 	ClassDB::register_class<Object>();
 	ClassDB::register_class<RefCounted>();
+	ClassDB::register_class<Json>();
 }
 
 void unregister_core_types() {

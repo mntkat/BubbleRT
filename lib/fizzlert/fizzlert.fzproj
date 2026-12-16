@@ -1,0 +1,9 @@
+{
+	"name": "fizzlert",
+	"type": "library",
+	"language": "fizzle",
+	"version": "0.1.0",
+	"rootUrl": "fizzlert://",
+	"luabin": "FizzleRT.fz",
+	"assetsdir": "assets"
+}

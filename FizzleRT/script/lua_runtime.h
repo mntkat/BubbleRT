@@ -48,7 +48,8 @@ public:
 	// Calls the global function p_name with p_args; on a Lua error prints it, sets
 	// r_error (if given) and returns null.
 	Variant call_global(const String &p_name, const Array &p_args, Error *r_error = NULL);
-	// Makes an engine object available to scripts as a NativeObject global.
+	// Makes an engine object available to scripts as a global: a NativeReference for RefCounted
+	// objects, otherwise a NativeObject.
 	void bind_object(const String &p_name, Object *p_object);
 };
 

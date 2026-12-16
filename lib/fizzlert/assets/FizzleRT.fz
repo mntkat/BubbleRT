@@ -1,0 +1,7 @@
+// FizzleRT's core library. #import "fizzlert://FizzleRT.fz", then
+// `using FizzleRT;`, `using FizzleRT.Core;` and `using FizzleRT.IO;`.
+#import "./Core/Native.fz"
+#import "./Core/Types.fz"
+#import "./Core/Object.fz"
+#import "./IO/IoInterface.fz"
+#import "./App.fz"

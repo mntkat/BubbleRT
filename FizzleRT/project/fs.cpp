@@ -82,6 +82,25 @@ static void list_into(const String &p_root, const String &p_rel, std::vector<Str
 	FindClose(h);
 }
 
+static void list_dirs(const String &p_root, const String &p_rel, std::vector<String> &r_dirs) {
+	String pattern = p_root + (p_rel.empty() ? "" : "/" + p_rel) + "/*";
+	WIN32_FIND_DATAA fd;
+	HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
+	if (h == INVALID_HANDLE_VALUE) {
+		return;
+	}
+	do {
+		String name = fd.cFileName;
+		if (name == "." || name == ".." || !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+			continue;
+		}
+		String rel = p_rel.empty() ? name : p_rel + "/" + name;
+		r_dirs.push_back(rel);
+		list_dirs(p_root, rel, r_dirs);
+	} while (FindNextFileA(h, &fd));
+	FindClose(h);
+}
+
 String fs_get_cwd() {
 	char buf[MAX_PATH * 2];
 	DWORD n = GetCurrentDirectoryA(sizeof(buf), buf);
@@ -95,6 +114,31 @@ String fs_absolute(const String &p_path) {
 		return str_replace(p_path, "\\", "/");
 	}
 	return str_replace(String(buf, n), "\\", "/");
+}
+
+bool fs_remove_dir(const String &p_path) {
+	std::vector<String> files;
+	fs_list_files(p_path, files);
+	for (size_t i = 0; i < files.size(); i++) {
+		DeleteFileA((p_path + "/" + files[i]).c_str());
+	}
+	// Then the folders, deepest first.
+	std::vector<String> dirs;
+	list_dirs(p_path, "", dirs);
+	for (size_t i = dirs.size(); i-- > 0;) {
+		RemoveDirectoryA((p_path + "/" + dirs[i]).c_str());
+	}
+	return RemoveDirectoryA(p_path.c_str()) != 0;
+}
+
+String fs_get_temp_dir() {
+	char buf[MAX_PATH * 2];
+	DWORD n = GetTempPathA(sizeof(buf), buf);
+	String dir = str_replace(String(buf, n), "\\", "/");
+	if (dir.empty() || dir[dir.size() - 1] != '/') {
+		dir += "/";
+	}
+	return dir;
 }
 
 String fs_get_exe_dir() {
@@ -155,6 +199,47 @@ String fs_absolute(const String &p_path) {
 		return path_simplify(p_path);
 	}
 	return path_simplify(fs_get_cwd() + "/" + p_path);
+}
+
+bool fs_remove_dir(const String &p_path) {
+	std::vector<String> files;
+	fs_list_files(p_path, files);
+	for (size_t i = 0; i < files.size(); i++) {
+		remove((p_path + "/" + files[i]).c_str());
+	}
+	// Folders left empty: remove them deepest first by trying until none go.
+	for (int pass = 0; pass < 64; pass++) {
+		if (rmdir(p_path.c_str()) == 0) {
+			return true;
+		}
+		DIR *d = opendir(p_path.c_str());
+		if (!d) {
+			return false;
+		}
+		struct dirent *ent;
+		bool any = false;
+		while ((ent = readdir(d)) != NULL) {
+			String name = ent->d_name;
+			if (name != "." && name != ".." && fs_dir_exists(p_path + "/" + name)) {
+				fs_remove_dir(p_path + "/" + name);
+				any = true;
+			}
+		}
+		closedir(d);
+		if (!any) {
+			return false;
+		}
+	}
+	return false;
+}
+
+String fs_get_temp_dir() {
+	const char *t = getenv("TMPDIR");
+	String dir = t ? String(t) : String("/tmp");
+	if (dir[dir.size() - 1] != '/') {
+		dir += "/";
+	}
+	return dir;
 }
 
 String fs_get_exe_dir() {

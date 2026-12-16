@@ -1,0 +1,8 @@
+{
+	"name": "hello_lib",
+	"version": "1.0.0",
+	"rootUrl": "hellolib://",
+	"type": "library",
+	"language": "lua",
+	"assetsdir": "assets"
+}

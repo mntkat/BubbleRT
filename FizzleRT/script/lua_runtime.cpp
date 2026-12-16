@@ -1,6 +1,7 @@
 #include "lua_runtime.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static const char *RUNTIME_KEY = "fizzlert.runtime";
 
@@ -53,6 +54,100 @@ bool LuaRuntime::init() {
 	lua_pushcfunction(L, _readfile);
 	lua_setfield(L, -2, "readfile");
 	lua_setglobal(L, "fizzlert");
+
+	// require("fizzlert") is that table, and require("fizzlert.<Name>") each binding global,
+	// so fizzle foreign classes can bind to them by @require whatever they are named.
+	static const char *host_lua =
+			"local names = { 'Variant', 'ArrayList', 'Dictionary', 'NativeObject', 'NativeReference',\n"
+			"  'Callable', 'Signal', 'Vector2', 'Vector2i', 'Rect2', 'Rect2i', 'Color' }\n"
+			"for _, n in ipairs(names) do package.loaded['fizzlert.' .. n] = _G[n] end\n"
+			"package.loaded.fizzlert = fizzlert\n"
+			"function fizzlert.getIoManager() return rawget(_G, '__ioManager') end\n"
+			"function fizzlert.getAppName() return rawget(_G, '__appName') or '' end\n"
+			"function fizzlert.getAppType() return rawget(_G, '__appType') or '' end\n"
+			"function fizzlert.getArgs()\n"
+			"  local list, a = ArrayList.new(), rawget(_G, 'arg')\n"
+			"  if type(a) == 'table' then for i = 1, #a do list:append(tostring(a[i])) end end\n"
+			"  return list\n"
+			"end\n"
+			// Converters between fizzle values (0-based arrays with a length, dictionaries) and
+			// the engine's ArrayList and Dictionary, deep. Need the fizzle runtime loaded.
+			"local function fzrt() local ok, m = pcall(require, 'fizzle_runtime') if ok then return m end end\n"
+			"function fizzlert.toNative(x)\n"
+			"  if type(x) ~= 'table' then return x end\n"
+			"  local fz, mt = fzrt(), getmetatable(x)\n"
+			"  if fz and mt == fz.Array then\n"
+			"    local list = ArrayList.new()\n"
+			"    for i = 0, x.length - 1 do list:append(fizzlert.toNative(x[i])) end\n"
+			"    return list\n"
+			"  end\n"
+			"  if mt == nil and #x > 0 then\n"
+			"    local list = ArrayList.new()\n"
+			"    for i = 1, #x do list:append(fizzlert.toNative(x[i])) end\n"
+			"    return list\n"
+			"  end\n"
+			"  if mt == nil or (fz and mt == fz.Dictionary) then\n"
+			"    local d = Dictionary.new()\n"
+			"    for k, v in pairs(x) do d:set(k, fizzlert.toNative(v)) end\n"
+			"    return d\n"
+			"  end\n"
+			"  return x\n"
+			"end\n"
+			// The binding class of a userdata ("NativeObject", "Variant", ...), or nil.
+			"function fizzlert.nativeKind(v)\n"
+			"  if type(v) ~= 'userdata' then return nil end\n"
+			"  local mt = getmetatable(v)\n"
+			"  return mt and mt.__name\n"
+			"end\n"
+			"function fizzlert.toFizzle(v)\n"
+			"  local fz = fzrt()\n"
+			"  local t = type(v)\n"
+			"  if t == 'userdata' then\n"
+			"    local mt = getmetatable(v)\n"
+			"    local name = mt and mt.__name\n"
+			"    if name == 'Variant' then\n"
+			"      local ty = v:getType()\n"
+			"      if ty == 28 then return fizzlert.toFizzle(v:asArrayList()) end\n"
+			"      if ty == 27 then return fizzlert.toFizzle(v:asDictionary()) end\n"
+			"      return fizzlert.toFizzle(v:asAny())\n"
+			"    elseif name == 'ArrayList' then\n"
+			"      local out, n = {}, v:size()\n"
+			"      for i = 0, n - 1 do out[i] = fizzlert.toFizzle(v:get(i)) end\n"
+			"      if fz then return fz.array(out, n) end\n"
+			"      out.length = n\n"
+			"      return out\n"
+			"    elseif name == 'Dictionary' then\n"
+			"      local out, keys = {}, v:keys()\n"
+			"      for i = 0, keys:size() - 1 do\n"
+			"        local k = fizzlert.toFizzle(keys:get(i))\n"
+			"        out[k] = fizzlert.toFizzle(v:get(k))\n"
+			"      end\n"
+			"      if fz then return fz.dict(out) end\n"
+			"      return out\n"
+			"    end\n"
+			"    return v\n"
+			"  end\n"
+			"  if t == 'table' and getmetatable(v) == nil then\n"
+			// A plain table from asAny()/toTable(): 1-based list or map.
+			"    if #v > 0 then\n"
+			"      local out, n = {}, #v\n"
+			"      for i = 1, n do out[i - 1] = fizzlert.toFizzle(v[i]) end\n"
+			"      if fz then return fz.array(out, n) end\n"
+			"      out.length = n\n"
+			"      return out\n"
+			"    end\n"
+			"    local out = {}\n"
+			"    for k, x in pairs(v) do out[k] = fizzlert.toFizzle(x) end\n"
+			"    if fz then return fz.dict(out) end\n"
+			"    return out\n"
+			"  end\n"
+			"  return v\n"
+			"end\n";
+	if (luaL_loadbuffer(L, host_lua, strlen(host_lua), "=fizzlert") != 0 || lua_pcall(L, 0, 0, 0) != 0) {
+		print_error(String("Lua: ") + lua_tostring(L, -1));
+		lua_pop(L, 1);
+		return false;
+	}
 	return true;
 }
 
@@ -235,6 +330,10 @@ Variant LuaRuntime::call_global(const String &p_name, const Array &p_args, Error
 
 void LuaRuntime::bind_object(const String &p_name, Object *p_object) {
 	ERR_FAIL_NULL(L);
-	lua_push_object(L, p_object);
+	if (p_object && p_object->is_ref_counted()) {
+		lua_push_reference(L, p_object);
+	} else {
+		lua_push_object(L, p_object);
+	}
 	lua_setglobal(L, p_name.c_str());
 }

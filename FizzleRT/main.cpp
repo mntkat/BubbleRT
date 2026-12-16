@@ -7,6 +7,7 @@
 
 #include "core/register_core_types.h"
 #include "core/string_utils.h"
+#include "io/io_manager.h"
 #include "project/app.h"
 #include "project/project.h"
 #include "script/lua_script_types.h"
@@ -105,6 +106,7 @@ static int dispatch(int argc, char **argv) {
 int main(int argc, char **argv) {
 	register_core_types();
 	register_lua_script_types();
+	register_io_types();
 	int code = dispatch(argc, argv);
 	unregister_core_types();
 	return code;

@@ -247,6 +247,14 @@
 				>
 			</File>
 			<File
+				RelativePath=".\core\json_object.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\core\json_object.h"
+				>
+			</File>
+			<File
 				RelativePath=".\core\math_funcs.h"
 				>
 			</File>
@@ -392,6 +400,34 @@
 			</File>
 			<File
 				RelativePath=".\script\luaopen_math.cpp"
+				>
+			</File>
+		</Filter>
+		<Filter
+			Name="io"
+			>
+			<File
+				RelativePath=".\io\io_interface.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\io\io_interface.h"
+				>
+			</File>
+			<File
+				RelativePath=".\io\io_manager.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\io\io_manager.h"
+				>
+			</File>
+			<File
+				RelativePath=".\io\io_zip.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\io\io_zip.h"
 				>
 			</File>
 		</Filter>

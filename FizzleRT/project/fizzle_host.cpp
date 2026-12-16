@@ -61,6 +61,8 @@ bool fizzle_load(LuaRuntime &p_runtime, const String &p_compiler_path) {
 
 static const char *CHECK_GLUE =
 		"local entry, root, dir = ...\n"
+		// Files are read through the runtime's reader, so other URL roots (libraries) resolve.
+		"fizzle.setreader(fizzlert.readfile)\n"
 		"if root ~= '' then fizzle.seturlroot(root, dir) end\n"
 		"local ok, msg = fizzle.check(entry)\n"
 		"if root ~= '' then fizzle.seturlroot(root) end\n"
@@ -86,14 +88,8 @@ bool fizzle_check(LuaRuntime &p_runtime, const String &p_entry, const String &p_
 }
 
 static const char *SETUP_GLUE =
-		"local root = ...\n"
 		"fizzle.setreader(fizzlert.readfile)\n"
-		"if root ~= '' then fizzle.seturlroot(root, '.') end\n"
-		"for i = 2, select('#', ...) do\n"
-		"  local lib = select(i, ...)\n"
-		"  if lib ~= '' then fizzle.seturlroot(lib, '@lib' .. (i - 2)) end\n"
-		"end\n"
-		// require('Name') also finds Name.fz in the package (fizzle.install() only looks on disk).
+		// require('Name') also finds Name.fz in the app (fizzle.install() only looks on disk).
 		"table.insert(package.loaders, 2, function(name)\n"
 		"  local path = string.gsub(name, '%.', '/') .. '.fz'\n"
 		"  if fizzlert.readfile(path) == nil then return \"\\n\\tno file '\" .. path .. \"'\" end\n"
@@ -102,15 +98,10 @@ static const char *SETUP_GLUE =
 		"  return f\n"
 		"end)\n";
 
-bool fizzle_setup_for_package(LuaRuntime &p_runtime, const String &p_root_url, const std::vector<String> &p_library_roots) {
+bool fizzle_setup_for_package(LuaRuntime &p_runtime) {
 	lua_State *L = p_runtime.get_state();
 	ERR_FAIL_NULL_V(L, false);
-	std::vector<String> args;
-	args.push_back(p_root_url);
-	for (size_t i = 0; i < p_library_roots.size(); i++) {
-		args.push_back(p_library_roots[i]);
-	}
-	return run_chunk(L, SETUP_GLUE, "=fizzle_setup", args, 0);
+	return run_chunk(L, SETUP_GLUE, "=fizzle_setup", std::vector<String>(), 0);
 }
 
 static const char *RUN_GLUE =

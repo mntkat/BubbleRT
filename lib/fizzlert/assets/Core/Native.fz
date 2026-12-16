@@ -1,0 +1,377 @@
+// FizzleRT's Lua globals, declared for fizzle: the engine's values (Variant, ArrayList,
+// NativeDictionary, Callable, Signal, the math types) and objects (NativeObject,
+// NativeReference). As libsunaba's sunaba.core externs, but with fizzle types.
+//
+// Each class is bound by @require("fizzlert.<Global>"), so the fizzle names are free:
+// the engine's Dictionary is NativeDictionary here, as fizzle has its own Dictionary<K, V>.
+namespace FizzleRT.Core;
+
+// A boxed engine value, as bound methods return them. Convert with the as* methods.
+@require("fizzlert.Variant")
+public foreign class Variant {
+	public function new(value : Any);
+	public static function fromFloat64(value : Float) : Variant;
+	public static function fromInt64(value : Int) : Variant;
+	public static function fromString(value : String) : Variant;
+	public static function fromArrayList(value : ArrayList) : Variant;
+	public static function fromObject(value : Any) : Variant;
+	public static function fromReference(value : Any) : Variant;
+	public static function fromTable(value : Any) : Variant;
+	public static function fromFunction(value : Any) : Variant;
+	// The name of a VariantType ("int", "Dictionary", ...).
+	public static function getTypeName(type : Int) : String;
+
+	public function getType() : Int;
+	public function asString() : String;
+	public function asInt() : Int;
+	public function asInt32() : Int;
+	public function asFloat() : Float;
+	public function asBool() : Bool;
+	public function asVector2() : Vector2;
+	public function asVector2i() : Vector2i;
+	public function asRect2() : Rect2;
+	public function asRect2i() : Rect2i;
+	public function asColor() : Color;
+	public function asArrayList() : ArrayList;
+	public function asDictionary() : NativeDictionary;
+	public function asCallable() : Callable;
+	public function asSignal() : Signal;
+	public function asObject() : NativeObject;
+	public function asReference() : NativeReference;
+	// The Lua table behind a value that came from one, or null.
+	public function asTable() : Any;
+	public function asFunction() : Any;
+	// The plain value: numbers, strings and booleans as they are, objects as NativeObject or
+	// NativeReference, arrays and dictionaries as Lua tables.
+	public function asAny() : Any;
+	public function isNull() : Bool;
+	public function toString() : String;
+	public function toJson(?indent : String) : String;
+	public function eq(other : Any) : Bool;
+	public function hash() : Int;
+	public function duplicate(?deep : Bool) : Variant;
+}
+
+// The engine's Array: 0-based, holding Variants.
+@require("fizzlert.ArrayList")
+public foreign class ArrayList {
+	// Empty, or a copy of a 1-based Lua table.
+	public function new(?items : Any);
+	public function append(value : Any) : Void;
+	public function appendArray(other : ArrayList) : Void;
+	public function assign(other : ArrayList) : Void;
+	public function back() : Variant;
+	public function bsearch(value : Any, ?before : Bool) : Int;
+	public function clear() : Void;
+	public function count(?value : Any) : Int;
+	public function duplicate(?deep : Bool) : ArrayList;
+	public function erase(value : Any) : Void;
+	public function fill(value : Any) : Void;
+	public function filter(method : Any) : ArrayList;
+	public function map(method : Any) : ArrayList;
+	public function find(value : Any, ?from : Int) : Int;
+	public function front() : Variant;
+	public function get(index : Int) : Variant;
+	public function has(value : Any) : Bool;
+	public function hash() : Int;
+	public function insert(index : Int, value : Any) : Void;
+	public function isEmpty() : Bool;
+	public function isReadOnly() : Bool;
+	public function makeReadOnly() : Void;
+	public function max() : Variant;
+	public function min() : Variant;
+	public function pickRandom() : Variant;
+	public function popAt(index : Int) : Variant;
+	public function popBack() : Variant;
+	public function popFront() : Variant;
+	public function pushBack(value : Any) : Void;
+	public function pushFront(value : Any) : Void;
+	public function removeAt(index : Int) : Void;
+	public function resize(size : Int) : Void;
+	public function reverse() : Void;
+	public function rfind(value : Any, ?from : Int) : Int;
+	public function set(index : Int, value : Any) : Void;
+	public function shuffle() : Void;
+	public function size() : Int;
+	public function slice(begin : Int, ?end : Int, ?step : Int, ?deep : Bool) : ArrayList;
+	public function sort(?method : Any) : Void;
+	public function sortCustom(method : Any) : Void;
+	// A 1-based Lua table copy.
+	public function toTable() : Any;
+	public function toString() : String;
+	public function eq(other : ArrayList) : Bool;
+}
+
+// The engine's Dictionary (fizzle's own Dictionary<K, V> is a different type).
+@require("fizzlert.Dictionary")
+public foreign class NativeDictionary {
+	// Empty, or a copy of a Lua table.
+	public function new(?items : Any);
+	public function assign(other : NativeDictionary) : Void;
+	public function clear() : Void;
+	public function duplicate(?deep : Bool) : NativeDictionary;
+	public function erase(key : Any) : Bool;
+	public function findKey(value : Any) : Variant;
+	public function get(key : Any, ?fallback : Any) : Variant;
+	public function getOrAdd(key : Any, ?fallback : Any) : Variant;
+	public function has(key : Any) : Bool;
+	public function hasAll(keys : ArrayList) : Bool;
+	public function hash() : Int;
+	public function isEmpty() : Bool;
+	public function isReadOnly() : Bool;
+	public function keys() : ArrayList;
+	public function makeReadOnly() : Void;
+	public function merge(other : NativeDictionary, ?overwrite : Bool) : Void;
+	public function merged(other : NativeDictionary, ?overwrite : Bool) : NativeDictionary;
+	public function recursiveEqual(other : NativeDictionary, ?recursionCount : Int) : Bool;
+	public function set(key : Any, value : Any) : Void;
+	public function size() : Int;
+	public function sort() : Void;
+	public function values() : ArrayList;
+	public function toTable() : Any;
+	public function toString() : String;
+	public function eq(other : NativeDictionary) : Bool;
+}
+
+// Members shared by NativeObject and NativeReference.
+@require("fizzlert.NativeObject")
+public foreign class NativeBase {
+	public function call(method : String, ?args : ArrayList) : Variant;
+	public function get(property : String) : Variant;
+	public function set(property : String, value : Any) : Void;
+	public function getClass() : String;
+	public function isClass(className : String) : Bool;
+	public function getMeta(name : String, ?fallback : Any) : Variant;
+	public function getMetaList() : ArrayList;
+	public function getMethodArgumentCount(method : String) : Int;
+	public function getMethodList() : ArrayList;
+	public function getPropertyList() : ArrayList;
+	public function getSignalList() : ArrayList;
+	public function hasMeta(name : String) : Bool;
+	public function hasMethod(name : String) : Bool;
+	public function hasSignal(name : String) : Bool;
+	public function setMeta(name : String, value : Any) : Void;
+	public function getSignal(name : String) : Signal;
+	// Connects a signal to a function, a Callable or a (table, method) Callable. Returns an Error.
+	public function connect(signal : String, target : Any, ?flags : Int) : Int;
+	public function emitSignal(signal : String, ?args : ArrayList) : Int;
+	public function getInstanceId() : Int;
+	public function isNull() : Bool;
+	public function eq(other : Any) : Bool;
+	public function toString() : String;
+	public static function callStatic(className : String, method : String, ?args : ArrayList) : Variant;
+}
+
+// An engine object that is freed by hand.
+@require("fizzlert.NativeObject")
+public foreign class NativeObject extends NativeBase {
+	// scriptType must be 0 (a native class).
+	public function new(className : String, ?args : ArrayList, ?scriptType : Int);
+	public function free() : Void;
+	// An Engine singleton, or a null object.
+	public static function getService(name : String) : NativeObject;
+}
+
+// A reference-counted engine object, freed when nothing holds it.
+@require("fizzlert.NativeReference")
+public foreign class NativeReference extends NativeBase {
+	public function new(className : String, ?args : ArrayList, ?scriptType : Int);
+	public function isValid() : Bool;
+}
+
+@require("fizzlert.Callable")
+public foreign class Callable {
+	// Callable.new(fn), Callable.new(object, "method") or Callable.new(nativeObject, "method").
+	public function new(target : Any, ?method : String);
+	public function bind(args : ArrayList) : Callable;
+	public function call(?args : ArrayList) : Variant;
+	public function callDeferred(?args : ArrayList) : Void;
+	public function getArgumentCount() : Int;
+	public function getBoundArguments() : ArrayList;
+	public function getBoundArgumentsCount() : Int;
+	public function getMethod() : String;
+	public function getObject() : NativeObject;
+	public function getReference() : NativeReference;
+	public function getUnboundArgumentsCount() : Int;
+	public function hash() : Int;
+	public function isCustom() : Bool;
+	public function isNull() : Bool;
+	public function isStandard() : Bool;
+	public function isValid() : Bool;
+	public function unbind(count : Int) : Callable;
+	public function eq(other : Callable) : Bool;
+	public function toString() : String;
+}
+
+@require("fizzlert.Signal")
+public foreign class Signal {
+	public function new(?object : Any, ?name : String);
+	public function connect(target : Any, ?flags : Int) : Int;
+	public function disconnect(target : Any) : Void;
+	public function emit(?args : ArrayList) : Void;
+	public function getConnections() : ArrayList;
+	public function getName() : String;
+	public function getObject() : NativeObject;
+	public function getReference() : NativeReference;
+	public function hasConnections() : Bool;
+	public function isConnected(target : Any) : Bool;
+	public function isNull() : Bool;
+	public function eq(other : Signal) : Bool;
+	public function toString() : String;
+}
+
+@require("fizzlert.Vector2")
+public foreign class Vector2 {
+	public var x : Float;
+	public var y : Float;
+	public function new(?x : Float, ?y : Float);
+	public static function zero() : Vector2;
+	public function normalize() : Void;
+	public function normalized() : Vector2;
+	public function isNormalized() : Bool;
+	public function length() : Float;
+	public function lengthSquared() : Float;
+	public function limitLength(?length : Float) : Vector2;
+	public function min(other : Vector2) : Vector2;
+	public function max(other : Vector2) : Vector2;
+	public function distanceTo(other : Vector2) : Float;
+	public function distanceSquaredTo(other : Vector2) : Float;
+	public function directionTo(other : Vector2) : Vector2;
+	public function angleTo(other : Vector2) : Float;
+	public function angleToPoint(other : Vector2) : Float;
+	public function dot(other : Vector2) : Float;
+	public function cross(other : Vector2) : Float;
+	public function posmod(mod : Float) : Vector2;
+	public function posmodv(mod : Vector2) : Vector2;
+	public function project(other : Vector2) : Vector2;
+	public function lerp(to : Vector2, weight : Float) : Vector2;
+	public function moveToward(to : Vector2, delta : Float) : Vector2;
+	public function slide(normal : Vector2) : Vector2;
+	public function bounce(normal : Vector2) : Vector2;
+	public function reflect(normal : Vector2) : Vector2;
+	public function isEqualApprox(other : Vector2) : Bool;
+	public function isZeroApprox() : Bool;
+	public function isFinite() : Bool;
+	public function angle() : Float;
+	public function abs() : Vector2;
+	public function rotated(angle : Float) : Vector2;
+	public function orthogonal() : Vector2;
+	public function sign() : Vector2;
+	public function floor() : Vector2;
+	public function ceil() : Vector2;
+	public function round() : Vector2;
+	public function snapped(step : Vector2) : Vector2;
+	public function clamp(min : Vector2, max : Vector2) : Vector2;
+	public function aspect() : Float;
+	public function toString() : String;
+	public function eq(other : Vector2) : Bool;
+	public function lt(other : Vector2) : Bool;
+	public function lte(other : Vector2) : Bool;
+	public function gt(other : Vector2) : Bool;
+	public function gte(other : Vector2) : Bool;
+}
+
+@require("fizzlert.Vector2i")
+public foreign class Vector2i {
+	public var x : Int;
+	public var y : Int;
+	public function new(?x : Int, ?y : Int);
+	public static function zero() : Vector2i;
+	public function abs() : Vector2i;
+	public function aspect() : Float;
+	public function clamp(min : Vector2i, max : Vector2i) : Vector2i;
+	public function length() : Float;
+	public function lengthSquared() : Int;
+	public function max(other : Vector2i) : Vector2i;
+	public function min(other : Vector2i) : Vector2i;
+	public function maxAxisIndex() : Int;
+	public function minAxisIndex() : Int;
+	public function sign() : Vector2i;
+	public function toString() : String;
+	public function eq(other : Vector2i) : Bool;
+}
+
+@require("fizzlert.Rect2")
+public foreign class Rect2 {
+	public var position : Vector2;
+	public var size : Vector2;
+	public var end : Vector2;
+	public function new(?x : Any, ?y : Any, ?width : Float, ?height : Float);
+	public function abs() : Rect2;
+	public function encloses(other : Rect2) : Bool;
+	public function expand(to : Vector2) : Rect2;
+	public function getArea() : Float;
+	public function getCenter() : Vector2;
+	public function grow(amount : Float) : Rect2;
+	public function growIndividual(left : Float, top : Float, right : Float, bottom : Float) : Rect2;
+	public function growSide(side : Int, amount : Float) : Rect2;
+	public function hasArea() : Bool;
+	public function hasPoint(point : Vector2) : Bool;
+	public function intersection(other : Rect2) : Rect2;
+	public function intersects(other : Rect2, ?includeBorders : Bool) : Bool;
+	public function isEqualApprox(other : Rect2) : Bool;
+	public function merge(other : Rect2) : Rect2;
+	public function toString() : String;
+	public function eq(other : Rect2) : Bool;
+}
+
+@require("fizzlert.Rect2i")
+public foreign class Rect2i {
+	public var position : Vector2i;
+	public var size : Vector2i;
+	public var end : Vector2i;
+	public function new(?x : Any, ?y : Any, ?width : Int, ?height : Int);
+	public function encloses(other : Rect2i) : Bool;
+	public function getArea() : Int;
+	public function getCenter() : Vector2i;
+	public function hasArea() : Bool;
+	public function hasPoint(point : Vector2i) : Bool;
+	public function intersection(other : Rect2i) : Rect2i;
+	public function intersects(other : Rect2i) : Bool;
+	public function merge(other : Rect2i) : Rect2i;
+	public function toString() : String;
+	public function eq(other : Rect2i) : Bool;
+}
+
+@require("fizzlert.Color")
+public foreign class Color {
+	public var r : Float;
+	public var g : Float;
+	public var b : Float;
+	public var a : Float;
+	public function new(?r : Any, ?g : Float, ?b : Float, ?a : Float);
+	public static function hex(value : Int) : Color;
+	public static function html(text : String) : Color;
+	public static function htmlIsValid(text : String) : Bool;
+	public static function fromString(text : String, ?fallback : Color) : Color;
+	public static function fromHSV(h : Float, s : Float, v : Float, ?a : Float) : Color;
+	public function blend(over : Color) : Color;
+	public function clamp(?min : Color, ?max : Color) : Color;
+	public function darkened(amount : Float) : Color;
+	public function lightened(amount : Float) : Color;
+	public function inverted() : Color;
+	public function lerp(to : Color, weight : Float) : Color;
+	public function getLuminance() : Float;
+	public function isEqualApprox(other : Color) : Bool;
+	public function toRgba32() : Int;
+	public function toArgb32() : Int;
+	public function toHtml(?withAlpha : Bool) : String;
+	public function toString() : String;
+	public function eq(other : Color) : Bool;
+}
+
+// The runtime's own functions (the Lua module "fizzlert").
+@require("fizzlert")
+public foreign class Host {
+	public static function getIoManager() : NativeReference;
+	public static function getAppName() : String;
+	public static function getAppType() : String;
+	public static function getArgs() : ArrayList;
+	// A file's text through the app's file system, or null.
+	public static function readfile(path : String) : String;
+	// Deep conversions between fizzle arrays and dictionaries and ArrayList/NativeDictionary.
+	public static function toNative(value : Any) : Any;
+	public static function toFizzle(value : Any) : Any;
+	// The binding class of an engine value ("NativeObject", "Variant", ...), or null.
+	public static function nativeKind(value : Any) : String;
+}

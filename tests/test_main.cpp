@@ -10,6 +10,8 @@
 #include "../FizzleRT/core/ref_counted.h"
 #include "../FizzleRT/core/register_core_types.h"
 #include "../FizzleRT/core/string_utils.h"
+#include "../FizzleRT/io/io_zip.h"
+#include "../FizzleRT/project/app.h"
 #include "../FizzleRT/project/fizzle_host.h"
 #include "../FizzleRT/project/fs.h"
 #include "../FizzleRT/project/msgpack.h"
@@ -19,6 +21,7 @@
 #include "../FizzleRT/script/lua_runtime.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 
 static int checks = 0, failures = 0;
 
@@ -289,21 +292,93 @@ static int run_lua_tests(const String &p_dir) {
 	return failed;
 }
 
+// IoInterface tests
+
+static void test_io(const String &p_tmp) {
+	String root = p_tmp + "/io";
+	fs_remove_dir(root);
+	fs_make_dir(root + "/sub");
+	fs_write_file(root + "/a.txt", "alpha");
+	fs_write_file(root + "/sub/b.lua", "return 1");
+
+	Ref<IoManager> io = Ref<IoManager>(memnew(IoManager));
+	io->register_path(root, "data://");
+	String text;
+	CHECK(io->load_text("data://a.txt", text) && text == "alpha");
+	CHECK(io->file_exists("data://sub/b.lua"));
+	CHECK(!io->file_exists("data://nope.txt"));
+	CHECK(!io->file_exists("other://a.txt"));
+	CHECK(io->save_text("data://new.txt", "beta") == OK);
+	CHECK(fs_read_file(root + "/new.txt", text) && text == "beta");
+	CHECK_EQ(io->create_directory("data://made"), 0);
+	CHECK_EQ(io->create_directory("data://made"), 2);
+	CHECK(io->directory_exists("data://made"));
+	io->delete_directory("data://made");
+	CHECK(!io->directory_exists("data://made"));
+	io->move_file("data://new.txt", "data://moved.txt");
+	CHECK(io->file_exists("data://moved.txt") && !io->file_exists("data://new.txt"));
+
+	Array all = io->get_file_list("data://", "", true);
+	CHECK_EQ(Variant(all).stringify(), "[\"data://a.txt\", \"data://moved.txt\", \"data://sub/b.lua\"]");
+	CHECK_EQ(Variant(io->get_file_list("data://", ".lua", true)).stringify(), "[\"data://sub/b.lua\"]");
+	CHECK_EQ(Variant(io->get_file_list("data://", "/", false)).stringify(), "[\"data://sub/\"]");
+	CHECK_EQ(io->get_full_path("data://a.txt"), root + "/a.txt");
+	CHECK_EQ(Variant(io->get_path_urls()).stringify(), "[\"data://\"]");
+	CHECK(io->get_io_interface("data://").is_valid());
+
+	// The bound methods, by Sunaba's names.
+	CHECK_EQ(io->call("LoadText", "data://a.txt"), "alpha");
+	CHECK(io->call("LoadText", "data://missing").get_type() == Variant::NIL);
+	CHECK_EQ(io->get("PathUrl"), "ioInterfaceMulti://");
+
+	// A package as a VirtualIo.
+	ZipWriter w;
+	w.add("main.lua", "print(1)");
+	w.add("lib/x.lua", "return 2");
+	w.add("filesystem.json", "{\"folders\":[{\"name\":\"lib\",\"path\":\"lib\",\"folders\":[],\"files\":[{\"name\":\"x.lua\",\"path\":\"lib/x.lua\"}]}],\"files\":[{\"name\":\"main.lua\",\"path\":\"main.lua\"}]}");
+	CHECK(w.save(p_tmp + "/io.fzl") == OK);
+	Ref<IoInterfaceZip> zip = Ref<IoInterfaceZip>(memnew(IoInterfaceZip));
+	CHECK(zip->load_from_path(p_tmp + "/io.fzl", "pkg://") == OK);
+	io->register_interface(zip);
+	CHECK(io->load_text("pkg://lib/x.lua", text) && text == "return 2");
+	CHECK(io->file_exists("pkg://main.lua"));
+	CHECK(io->is_virtual_path("pkg://main.lua"));
+	CHECK(!io->is_virtual_path("data://a.txt"));
+	CHECK(io->directory_exists("pkg://lib"));
+	CHECK_EQ(Variant(io->get_file_list("pkg://", "", true)).stringify(), "[\"pkg://lib/x.lua\", \"pkg://main.lua\"]");
+	CHECK_EQ(Variant(io->get_file_list("pkg://lib", "", true)).stringify(), "[\"pkg://lib/x.lua\"]");
+	CHECK(io->save_text("pkg://new.txt", "x") != OK); // Packages are read-only.
+	String temp = io->get_file_path("pkg://lib/x.lua");
+	CHECK(fs_read_file(temp, text) && text == "return 2");
+	fs_remove_file(temp);
+	io->unregister_interface(zip);
+	CHECK(!io->file_exists("pkg://main.lua"));
+	CHECK(zip->load_from_path(p_tmp + "/io.txt", "x://") != OK);
+}
+
 // Project tests
 
-static void test_project(const String &p_dir, const String &p_name, const String &p_tmp, bool p_needs_fizzle) {
-	if (p_needs_fizzle && fizzle_find_compiler().empty()) {
-		printf("skip project %s (no fizzle.lua next to the tests)\n", p_name.c_str());
-		return;
-	}
+static String build_project(const String &p_dir, const String &p_name, const String &p_tmp) {
 	ProjectBuilder b;
 	b.set_verbose(false);
 	String out;
 	checks++;
-	Error err = b.build(p_dir + "/" + p_name + "/" + p_name + ".fzproj", p_tmp + "/" + p_name, &out);
-	if (err != OK) {
+	if (b.build(p_dir + "/" + p_name + "/" + p_name + ".fzproj", p_tmp + "/" + p_name, &out) != OK) {
 		failures++;
 		printf("FAILED building project %s\n", p_name.c_str());
+		return String();
+	}
+	return out;
+}
+
+static void test_project(const String &p_dir, const String &p_name, const String &p_tmp, bool p_needs_fizzle,
+		const std::vector<String> &p_libs = std::vector<String>()) {
+	if (p_needs_fizzle && fizzle_find_compiler().empty()) {
+		printf("skip project %s (no fizzle.lua next to the tests)\n", p_name.c_str());
+		return;
+	}
+	String out = build_project(p_dir, p_name, p_tmp);
+	if (out.empty()) {
 		return;
 	}
 	Package pkg;
@@ -313,39 +388,35 @@ static void test_project(const String &p_dir, const String &p_name, const String
 	CHECK(pkg.has_file(pkg.get_header().luabin));
 	CHECK(pkg.get_header().is_app());
 
-	// Run it: the app writes its result to the global `result`.
-	PackageSet set;
-	CHECK(set.open_app(out) == OK);
-	LuaRuntime rt;
-	rt.init();
-	rt.set_file_reader(PackageSet::reader, &set);
+	// Run it as FizzleRT does: the app writes its result to the global `result`.
+	AppHost host;
 	checks++;
-	if (pkg.get_header().runtime == "fizzle") {
-		std::vector<String> none;
-		err = fizzle_load(rt, fizzle_find_compiler()) && fizzle_setup_for_package(rt, pkg.get_header().root_url, none) ? fizzle_run(rt, pkg.get_header().luabin) : FAILED;
-	} else {
-		err = rt.do_file(pkg.get_header().luabin);
+	Error err = host.load(out, p_libs);
+	if (err == OK) {
+		err = host.run(std::vector<String>());
 	}
 	if (err != OK) {
 		failures++;
 		printf("FAILED running project %s\n", p_name.c_str());
 	} else {
-		CHECK_EQ(rt.get_global("result"), "ok");
+		CHECK_EQ(host.get_runtime().get_global("result"), "ok");
 		printf("ok   project %s -> %s\n", p_name.c_str(), out.c_str());
 	}
-	rt.close();
 }
 
 int main(int argc, char **argv) {
 	String tests = argc > 1 ? str_replace(argv[1], "\\", "/") : String("tests");
 	register_core_types();
 	register_lua_script_types();
+	register_io_types();
 	ClassDB::register_class<TestNode>();
 	ClassDB::register_class<TestRes>();
 	ClassDB::register_class<Counter>();
 
 	String tmp = fs_absolute(tests + "/../build/test-output");
 	fs_make_dir(tmp);
+	// user:// for the sample apps.
+	_putenv((String("FIZZLERT_USER_DIR=") + tmp + "/user").c_str());
 
 	test_variant();
 	test_containers();
@@ -355,7 +426,10 @@ int main(int argc, char **argv) {
 	printf("ok   C++ tests\n");
 	run_lua_tests(tests + "/lua");
 	CHECK_EQ(TestRes::live, 0); // NativeReferences released when Lua collects them.
-	test_project(tests + "/projects", "hello_lua", tmp, false);
+	test_io(tmp);
+	printf("ok   IoInterface tests\n");
+	String lib = build_project(tests + "/projects", "hello_lib", tmp);
+	test_project(tests + "/projects", "hello_lua", tmp, false, std::vector<String>(1, lib));
 	test_project(tests + "/projects", "hello_fizzle", tmp, true);
 
 	CHECK_EQ(TestNode::live, 0);

@@ -1,29 +1,102 @@
-// A fizzle app: imports Greeter.fz, uses FizzleRT's bindings through foreign classes,
-// and reports back through host.lua.
+// A fizzle app on FizzleRT's core library (fizzlert://, from build\libraries\fizzlert.fzl):
+// engine objects as fizzle classes, signals, JSON and the app's file system. Reports back
+// through host.lua.
 #import "./Greeter.fz"
-#import "./Native.fz"
+#import "fizzlert://FizzleRT.fz"
 
-using Native;
+using FizzleRT;
+using FizzleRT.Core;
+using FizzleRT.IO;
 using Greeter;
 
 var host := require("host");
+var problems : Array<String> = [];
+
+func expect(ok : Bool, what : String) {
+	if (!ok) {
+		problems.append(what);
+	}
+}
 
 var names : Array<String> = ["fizzle", "FizzleRT"];
 foreach (var name : String in names) {
 	print(Greeter.Greeter.greet(name));
 }
 
-var list := new ArrayList();
-list.append(20);
-list.append(22);
-var total : Int = list.get(0).asInt() + list.get(1).asInt();
+// An engine class as a fizzle class.
+class Hero extends BaseObject {
+	constructor() {
+		super("TestNode");
+	}
 
-var node := new NativeObject("Object");
-var cls : String = node.getClass();
-node.free();
+	get health() : Int {
+		return get("health");
+	}
+	set health(value : Int) {
+		set("health", value);
+	}
 
-if (total == 42 && cls == "Object") {
+	func hurt(amount : Int) : Void {
+		call("hurt", [amount]);
+	}
+}
+
+var overkill : Int = -1;
+func onDied(amount : Int) {
+	overkill = amount;
+}
+
+var hero := new Hero();
+expect(hero.className == "TestNode", "className " + hero.className);
+expect(hero.isClass("Object"), "isClass");
+expect(hero.health == 100, "health " + hero.health);
+hero.health = 30;
+expect(hero.call("add", [20, 22]) == 42, "call add");
+expect(hero.hasSignal("died") && hero.getMethodList().contains("hurt"), "reflection");
+expect(hero.connect("died", onDied) == ErrorCode.Ok, "connect");
+hero.hurt(35);
+expect(overkill == 5, "signal overkill " + overkill);
+hero.setMeta("tag", { "team" : "red" });
+var tag : Dictionary<Any, Any> = hero.getMeta("tag");
+expect(tag["team"] == "red", "meta");
+hero.free();
+
+// Reference-counted objects.
+var res := new Reference("TestRes");
+res.set("value", "kept");
+expect(res.get("value") == "kept" && res.isValid(), "reference");
+
+// JSON with fizzle values.
+var data : Dictionary<Any, Any> = Json.parse("{\"items\": [1, 2, 3], \"name\": \"fz\"}");
+var items : Array<Any> = data["items"];
+expect(items.length == 3 && items[2] == 3 && data["name"] == "fz", "json parse");
+expect(Json.stringify([1, "two"]) == "[1,\"two\"]", "json stringify " + Json.stringify([1, "two"]));
+expect(Json.parse("{oops") == null && Json.getError("{oops") != "", "json error");
+
+// Conversions and constants.
+var list := Convert.toArrayList([1, 2, 3]);
+expect(list.size() == 3 && Convert.toArray(list).length == 3, "convert");
+expect(VariantType.Int == 2 && VariantType.Dictionary == 27, "VariantType");
+
+// The app and its file system.
+expect(App.name == "hello_fizzle" && App.type == "executable", "app " + App.name + " " + App.type);
+var io := App.io;
+expect(io.getPathUrls().contains("fizzlert://"), "fizzlert:// mounted");
+expect(io.loadText("app://Greeter.fz").contains("namespace Greeter"), "app:// read");
+expect(io.loadText("app://missing.txt") == null, "missing file");
+io.saveData("user://save.json", { "score" : 42, "tags" : ["a", "b"] });
+var save : Dictionary<Any, Any> = io.loadData("user://save.json");
+var tags : Array<Any> = save["tags"];
+expect(save["score"] == 42 && tags.length == 2, "user:// data");
+expect(io.fileExists("user://save.json"), "fileExists");
+var user := io.getIoInterface("user://");
+expect(user is FileSystemIo, "user:// is a FileSystemIo");
+io.deleteFile("user://save.json");
+expect(!io.fileExists("user://save.json"), "deleteFile");
+
+if (problems.length == 0) {
 	host.done("ok");
 } else {
-	host.done("wrong: " + total + " " + cls);
+	print("problems: " + problems.join(", "));
+	host.done("wrong: " + problems.join(", "));
 }
