@@ -1,0 +1,288 @@
+// The engine's objects as fizzle classes, as libsunaba's sunaba.core.BaseObject and
+// Reference: each holds its engine object in `native` and gives a fizzle API over it,
+// taking and returning fizzle values (Array, Dictionary, BaseObject).
+//
+// Subclass them like any fizzle class:
+//
+//   class Counter extends Reference {
+//       constructor() { super("RefCounted"); }
+//   }
+namespace BubbleRT.Core;
+
+// Conversions between fizzle values and the engine's.
+class Convert {
+	// A fizzle value as the engine takes it: Arrays become ArrayLists, Dictionaries
+	// NativeDictionaries and BaseObjects their engine objects, deeply.
+	static func toNative(value : Any) : Any {
+		if (value is BaseObject) {
+			var o : BaseObject = value;
+			return o.native;
+		}
+		return Host.toNative(value);
+	}
+
+	// An engine value as a fizzle value: Variants are unboxed, ArrayLists become Arrays,
+	// NativeDictionaries Dictionaries and engine objects BaseObjects or References.
+	static func toFizzle(value : Any) : Any {
+		var v : Any = Host.toFizzle(value);
+		var kind := Host.nativeKind(v);
+		if (kind == "NativeReference") {
+			return Reference.wrap(v);
+		}
+		if (kind == "NativeObject") {
+			return BaseObject.wrap(v);
+		}
+		return v;
+	}
+
+	static func toArrayList(?items : Array<Any>) : ArrayList {
+		if (items == null) {
+			return new ArrayList();
+		}
+		var list := new ArrayList();
+		foreach (var item in items) {
+			list.append(toNative(item));
+		}
+		return list;
+	}
+
+	static func toArray(list : ArrayList) : Array<Any> {
+		var out : Array<Any> = [];
+		if (list == null) {
+			return out;
+		}
+		for (var i : Int = 0; i < list.size(); i++) {
+			out.append(toFizzle(list.get(i)));
+		}
+		return out;
+	}
+
+	static func toStringArray(list : ArrayList) : Array<String> {
+		var out : Array<String> = [];
+		if (list == null) {
+			return out;
+		}
+		for (var i : Int = 0; i < list.size(); i++) {
+			out.append(list.get(i).asString());
+		}
+		return out;
+	}
+
+	static func toNativeDictionary(?items : Dictionary<Any, Any>) : NativeDictionary {
+		var d := new NativeDictionary();
+		if (items == null) {
+			return d;
+		}
+		foreach (var key : Any in items) {
+			d.set(key, toNative(items[key]));
+		}
+		return d;
+	}
+
+	static func toDictionary(d : NativeDictionary) : Dictionary<Any, Any> {
+		var out : Dictionary<Any, Any> = {};
+		if (d == null) {
+			return out;
+		}
+		var keys := d.keys();
+		for (var i : Int = 0; i < keys.size(); i++) {
+			var key : Any = toFizzle(keys.get(i));
+			out[key] = toFizzle(d.get(key));
+		}
+		return out;
+	}
+}
+
+// An engine object. Objects made with `new BaseObject("Class")` are not reference counted:
+// free() them when done. Reference-counted classes are References.
+class BaseObject {
+	protected var handle : NativeBase;
+
+	// `source` is the name of an engine class to create, or an engine object to wrap.
+	constructor(?source : Any) {
+		if (source is String) {
+			handle = new NativeObject(source);
+		} else {
+			handle = source;
+		}
+	}
+
+	// Wraps an engine object (a NativeObject) in a BaseObject.
+	static func wrap(native : Any) : BaseObject {
+		return new BaseObject(native);
+	}
+
+	// The engine object.
+	get native() : NativeBase {
+		return handle;
+	}
+
+	// Calls a bound method with fizzle arguments; returns its result as a fizzle value.
+	func call(method : String, ?args : Array<Any>) : Any {
+		return Convert.toFizzle(handle.call(method, Convert.toArrayList(args)));
+	}
+
+	// Calls a bound method with an engine argument list; returns the result as it is.
+	func callv(method : String, args : ArrayList) : Variant {
+		return handle.call(method, args);
+	}
+
+	func get(property : String) : Any {
+		return Convert.toFizzle(handle.get(property));
+	}
+
+	func set(property : String, value : Any) : Void {
+		handle.set(property, Convert.toNative(value));
+	}
+
+	get className() : String {
+		return handle.getClass();
+	}
+
+	func getClass() : String {
+		return handle.getClass();
+	}
+
+	func isClass(name : String) : Bool {
+		return handle.isClass(name);
+	}
+
+	func getMeta(name : String, ?fallback : Any) : Any {
+		return Convert.toFizzle(handle.getMeta(name, Convert.toNative(fallback)));
+	}
+
+	func setMeta(name : String, value : Any) : Void {
+		handle.setMeta(name, Convert.toNative(value));
+	}
+
+	func hasMeta(name : String) : Bool {
+		return handle.hasMeta(name);
+	}
+
+	func getMetaList() : Array<String> {
+		return Convert.toStringArray(handle.getMetaList());
+	}
+
+	func hasMethod(name : String) : Bool {
+		return handle.hasMethod(name);
+	}
+
+	func hasSignal(name : String) : Bool {
+		return handle.hasSignal(name);
+	}
+
+	// The names of the object's bound methods.
+	func getMethodList() : Array<String> {
+		return namesOf(handle.getMethodList());
+	}
+
+	func getPropertyList() : Array<String> {
+		return namesOf(handle.getPropertyList());
+	}
+
+	func getSignalList() : Array<String> {
+		return namesOf(handle.getSignalList());
+	}
+
+	// Connects a signal to a function: a named function, or any function value.
+	// The function gets the signal's arguments. Returns an Error code (0 is OK).
+	func connect(signal : String, target : Any) : Int {
+		return handle.connect(signal, target);
+	}
+
+	// Emits a signal with fizzle arguments. Returns an Error code (0 is OK).
+	func emitSignal(signal : String, ?args : Array<Any>) : Int {
+		return handle.emitSignal(signal, Convert.toArrayList(args));
+	}
+
+	func getInstanceId() : Int {
+		return handle.getInstanceId();
+	}
+
+	// True when there is no object, or it was freed.
+	func isNull() : Bool {
+		return handle == null || handle.isNull();
+	}
+
+	// Frees an object that is not reference counted.
+	func free() : Void {
+		if (handle != null && Host.nativeKind(handle) == "NativeObject") {
+			var o : Any = handle;
+			o.free();
+		}
+	}
+
+	func equals(other : BaseObject) : Bool {
+		if (other == null) {
+			return isNull();
+		}
+		return handle.eq(other.native);
+	}
+
+	func toString() : String {
+		if (handle == null) {
+			return "<null>";
+		}
+		return handle.toString();
+	}
+
+	private static func namesOf(list : ArrayList) : Array<String> {
+		var out : Array<String> = [];
+		for (var i : Int = 0; i < list.size(); i++) {
+			var entry := list.get(i).asDictionary();
+			out.append(entry.get("name").asString());
+		}
+		return out;
+	}
+}
+
+// A reference-counted engine object: freed by the engine once nothing holds it.
+class Reference extends BaseObject {
+	// `source` is the name of a RefCounted engine class to create, or an engine object to wrap.
+	constructor(?source : Any) {
+		super(null);
+		if (source is String) {
+			handle = new NativeReference(source);
+		} else {
+			handle = source;
+		}
+	}
+
+	static func wrap(native : Any) : Reference {
+		return new Reference(native);
+	}
+
+	func isValid() : Bool {
+		return handle != null && !handle.isNull();
+	}
+
+	// Does nothing: References are freed when no longer held.
+	func free() : Void {
+	}
+}
+
+// JSON text from and to fizzle values.
+class Json {
+	// The value (fizzle Arrays and Dictionaries), or null if the text is not valid JSON.
+	static func parse(text : String) : Any {
+		var args := new ArrayList();
+		args.append(text);
+		return Convert.toFizzle(NativeBase.callStatic("Json", "parse", args));
+	}
+
+	// `indent` empty for one line; `sortKeys` orders dictionary keys.
+	static func stringify(value : Any, indent : String = "", sortKeys : Bool = false) : String {
+		var args := new ArrayList();
+		args.append(Convert.toNative(value));
+		args.append(indent);
+		args.append(sortKeys);
+		return NativeBase.callStatic("Json", "stringify", args).asString();
+	}
+
+	// "" for valid JSON, else where and why it is not.
+	static func getError(text : String) : String {
+		var args := new ArrayList();
+		args.append(text);
+		return NativeBase.callStatic("Json", "getError", args).asString();
+	}
+}

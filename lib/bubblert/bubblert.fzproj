@@ -1,0 +1,9 @@
+{
+	"name": "bubblert",
+	"type": "library",
+	"language": "fizzle",
+	"version": "0.1.0",
+	"rootUrl": "bubblert://",
+	"luabin": "BubbleRT.fz",
+	"assetsdir": "assets"
+}

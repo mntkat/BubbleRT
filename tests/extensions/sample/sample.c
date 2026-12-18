@@ -1,4 +1,4 @@
-/* sample.c - a FizzleRT native extension in plain C, used by the tests.
+/* sample.c - a BubbleRT native extension in plain C, used by the tests.
  *
  * It registers two classes:
  *   SampleCounter (RefCounted): a value with methods, a property, a signal, constants, static and
@@ -9,7 +9,7 @@
  * Built twice: as is, and with SAMPLE_PREFIX="Pkg" (PkgSampleCounter, PkgSampleTally, PkgSampleService)
  * for a test app package, so both can be loaded at once.
  */
-#include "fizzlert_extension.h"
+#include "bubblert_extension.h"
 
 #include <stdlib.h>
 #include <string.h>

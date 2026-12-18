@@ -1,26 +1,26 @@
-// FizzleRT tests: the core (Variant, containers, Object, ClassDB, signals, JSON), the
+// BubbleRT tests: the core (Variant, containers, Object, ClassDB, signals, JSON), the
 // packaging code, the Lua bindings (tests/lua/*.lua) and building and running the sample
 // projects in tests/projects.
 //
-//   fizzlert_tests.exe <path to the tests folder>
+//   bubblert_tests.exe <path to the tests folder>
 
-#include "../FizzleRT/core/class_db.h"
-#include "../FizzleRT/core/engine.h"
-#include "../FizzleRT/extension/native_extension.h"
-#include "../FizzleRT/core/json.h"
-#include "../FizzleRT/core/message_queue.h"
-#include "../FizzleRT/core/ref_counted.h"
-#include "../FizzleRT/core/register_core_types.h"
-#include "../FizzleRT/core/string_utils.h"
-#include "../FizzleRT/io/io_zip.h"
-#include "../FizzleRT/project/app.h"
-#include "../FizzleRT/project/fizzle_host.h"
-#include "../FizzleRT/project/fs.h"
-#include "../FizzleRT/project/msgpack.h"
-#include "../FizzleRT/project/package.h"
-#include "../FizzleRT/project/project.h"
-#include "../FizzleRT/project/zip.h"
-#include "../FizzleRT/script/lua_runtime.h"
+#include "../BubbleRT/core/class_db.h"
+#include "../BubbleRT/core/engine.h"
+#include "../BubbleRT/extension/native_extension.h"
+#include "../BubbleRT/core/json.h"
+#include "../BubbleRT/core/message_queue.h"
+#include "../BubbleRT/core/ref_counted.h"
+#include "../BubbleRT/core/register_core_types.h"
+#include "../BubbleRT/core/string_utils.h"
+#include "../BubbleRT/io/io_zip.h"
+#include "../BubbleRT/project/app.h"
+#include "../BubbleRT/project/fizzle_host.h"
+#include "../BubbleRT/project/fs.h"
+#include "../BubbleRT/project/msgpack.h"
+#include "../BubbleRT/project/package.h"
+#include "../BubbleRT/project/project.h"
+#include "../BubbleRT/project/zip.h"
+#include "../BubbleRT/script/lua_runtime.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -524,7 +524,7 @@ static void test_project(const String &p_dir, const String &p_name, const String
 	CHECK(pkg.has_file(pkg.get_header().luabin));
 	CHECK(pkg.get_header().is_app());
 
-	// Run it as FizzleRT does: the app writes its result to the global `result`.
+	// Run it as BubbleRT does: the app writes its result to the global `result`.
 	AppHost host;
 	checks++;
 	Error err = host.load(out, p_libs);
@@ -545,7 +545,7 @@ int main(int argc, char **argv) {
 	register_core_types();
 	register_extension_types();
 	// The sample extension, built into test_extensions next to this program, is installed.
-	_putenv((String("FIZZLERT_EXTENSIONS=") + fs_get_exe_dir() + "/test_extensions").c_str());
+	_putenv((String("BUBBLERT_EXTENSIONS=") + fs_get_exe_dir() + "/test_extensions").c_str());
 	NativeExtensionManager::load_installed();
 	NativeExtensionManager::initialize_extensions(FZ_INITIALIZATION_CORE);
 	register_lua_script_types();
@@ -558,7 +558,7 @@ int main(int argc, char **argv) {
 	String tmp = fs_absolute(tests + "/../build/test-output");
 	fs_make_dir(tmp);
 	// user:// for the sample apps.
-	_putenv((String("FIZZLERT_USER_DIR=") + tmp + "/user").c_str());
+	_putenv((String("BUBBLERT_USER_DIR=") + tmp + "/user").c_str());
 
 	test_variant();
 	test_containers();

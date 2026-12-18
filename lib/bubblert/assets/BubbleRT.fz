@@ -1,0 +1,7 @@
+// BubbleRT's core library. #import "bubblert://BubbleRT.fz", then
+// `using BubbleRT;`, `using BubbleRT.Core;` and `using BubbleRT.IO;`.
+#import "./Core/Native.fz"
+#import "./Core/Types.fz"
+#import "./Core/Object.fz"
+#import "./IO/IoInterface.fz"
+#import "./App.fz"

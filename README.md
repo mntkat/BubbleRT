@@ -1,4 +1,4 @@
-# FizzleRT
+# BubbleRT
 
 A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows. It is built with
 Visual C++ 2008 (C++03), uses Lua 5.1, and only needs KERNEL32.dll (subsystem 5.00, so Windows
@@ -6,21 +6,21 @@ Visual C++ 2008 (C++03), uses Lua 5.1, and only needs KERNEL32.dll (subsystem 5.
 
 It has six parts:
 
-- **`FizzleRT/core`**: a Godot-style Variant and Object system: Variant (Godot 4 type numbers),
+- **`BubbleRT/core`**: a Godot-style Variant and Object system: Variant (Godot 4 type numbers),
   Array, Dictionary, StringName, Vector2/Vector2i/Rect2/Rect2i/Color, Object, RefCounted
   and `Ref<T>`, ClassDB with method binds, properties, signals and constants, Callable and
   Signal, ObjectDB, MessageQueue (deferred calls), Engine singletons and JSON.
-- **`FizzleRT/script`**: Lua 5.1 bindings in libsunaba's style: the globals `Variant`,
+- **`BubbleRT/script`**: Lua 5.1 bindings in libsunaba's style: the globals `Variant`,
   `ArrayList`, `Dictionary`, `NativeObject`, `NativeReference`, `Callable`, `Signal`,
   `Vector2`, `Vector2i`, `Rect2`, `Rect2i` and `Color`, with camelCase methods, so Sunaba's
   Haxe externs and fizzle foreign classes line up. `LuaRuntime` owns a state.
-- **`FizzleRT/io`**: Sunaba's IoInterface system (see below). Apps reach their files
+- **`BubbleRT/io`**: Sunaba's IoInterface system (see below). Apps reach their files
   through URL roots such as `app://` and `user://`.
-- **`FizzleRT/extension`**: native extensions in the manner of Godot's GDExtension: DLLs,
-  written in C against `fizzlert_extension.h`, that add classes to the engine (see below).
-- **`FizzleRT/project`**: a gamepak-style build system. A `.fzproj` file is packed into an
+- **`BubbleRT/extension`**: native extensions in the manner of Godot's GDExtension: DLLs,
+  written in C against `bubblert_extension.h`, that add classes to the engine (see below).
+- **`BubbleRT/project`**: a gamepak-style build system. A `.fzproj` file is packed into an
   `.fzx` (app) or `.fzl` (library), and those packages are run.
-- **`FizzleRT/main.cpp`**: the `FizzleRT` command line.
+- **`BubbleRT/main.cpp`**: the `BubbleRT` command line.
 
 ## Building
 
@@ -29,11 +29,11 @@ It has six parts:
 ```
 
 `build.bat` finds Visual Studio 2008 itself, compiles Lua as C++ (`/TP`, so a Lua error
-unwinds C++ destructors), and writes `build\FizzleRT.exe` and `build\fizzlert_tests.exe`.
+unwinds C++ destructors), and writes `build\BubbleRT.exe` and `build\bubblert_tests.exe`.
 It also builds the sample native extension (`tests\extensions\sample`) into
 `build\test_extensions` for the tests, copies the fizzle compiler (`..\fizzle\bin\fizzle.lua`) next to the exe and builds the
-core library (`lib\fizzlert`) into `build\libraries\fizzlert.fzl`. `build.bat
-debug` makes a debug build. You can also open `FizzleRT.sln` in Visual Studio 2008 and build
+core library (`lib\bubblert`) into `build\libraries\bubblert.fzl`. `build.bat
+debug` makes a debug build. You can also open `BubbleRT.sln` in Visual Studio 2008 and build
 it there: the project is a console app with the same sources and settings.
 
 `tools\gen_method_bind.py` generates `core\method_bind.gen.h`, the method binds for 0 to 6
@@ -61,12 +61,12 @@ A `.fzproj` has the same fields as gamepak's `.sproj`:
 - `compilerFlags`: `"--no-check"` skips the fizzle type check.
 
 ```powershell
-FizzleRT build hello.fzproj            # writes bin\hello.fzx
-FizzleRT build hello.fzproj -o out.fzx
-FizzleRT info bin\hello.fzx
-FizzleRT bin\hello.fzx [args...]
-FizzleRT run bin\hello.fzx --lib mylib.fzl -- args...
-FizzleRT script.fz | script.lua        # run a loose file
+BubbleRT build hello.fzproj            # writes bin\hello.fzx
+BubbleRT build hello.fzproj -o out.fzx
+BubbleRT info bin\hello.fzx
+BubbleRT bin\hello.fzx [args...]
+BubbleRT run bin\hello.fzx --lib mylib.fzl -- args...
+BubbleRT script.fz | script.lua        # run a loose file
 ```
 
 A build type checks fizzle projects with `fizzle.lua`, starting from the main file and
@@ -79,27 +79,27 @@ with `.dat` added to the name, as gamepak does. The zip also gets `header.json` 
 `version`, `rootUrl`, `luabin`, `runtime`, `type`) and `filesystem.json`. As in gamepak, a
 `lua` project's runtime is written as `sunaba-lua`.
 
-When an app runs, FizzleRT sets it up the way Sunaba's App does:
+When an app runs, BubbleRT sets it up the way Sunaba's App does:
 
 - The package is mounted with an `IoInterfaceZip` at its `rootUrl` (for example `app://`).
   Each `--lib` package is mounted at its own `rootUrl`, then every installed library
-  (`*.fzl` in the `libraries` folder next to `FizzleRT.exe`, or in `%FIZZLERT_LIBRARIES%`)
+  (`*.fzl` in the `libraries` folder next to `BubbleRT.exe`, or in `%BUBBLERT_LIBRARIES%`)
   whose `rootUrl` is not taken yet.
 - A `FileSystemIo` serves `user://`, the app's data folder:
-  `%APPDATA%\FizzleRT\appdata\<name>\`, or `%FIZZLERT_USER_DIR%\appdata\<name>\`.
+  `%APPDATA%\BubbleRT\appdata\<name>\`, or `%BUBBLERT_USER_DIR%\appdata\<name>\`.
 - These are registered with an `IoManager`, which scripts get as the global `__ioManager`.
   The globals `__appName`, `__appType` and `_LUAPATH` or `_FZPATH` are set too.
-- `require`, `loadfile`, `dofile`, `fizzlert.readfile` and the fizzle compiler all read
+- `require`, `loadfile`, `dofile`, `bubblert.readfile` and the fizzle compiler all read
   through the IoManager. Relative paths are inside the app.
 - The main file runs as `rootUrl + luabin`, for example `app://Main.fz`. Fizzle `#import`s
   of URLs such as `mylib://Util.fz` are read through the IoManager too.
 
-The fizzle compiler is looked for in `%FIZZLERT_FIZZLE%`, then as `fizzle.lua` or
-`lib\fizzle.lua` next to `FizzleRT.exe`.
+The fizzle compiler is looked for in `%BUBBLERT_FIZZLE%`, then as `fizzle.lua` or
+`lib\fizzle.lua` next to `BubbleRT.exe`.
 
 ## IoInterface
 
-The `FizzleRT/io` classes port Sunaba's `IoInterface`, `SystemIoBase`, `FileSystemIo`,
+The `BubbleRT/io` classes port Sunaba's `IoInterface`, `SystemIoBase`, `FileSystemIo`,
 `VirtualIo`, `IoInterfaceZip` and `IoManager`. They are registered in ClassDB under
 Sunaba's names, with Sunaba's PascalCase methods:
 
@@ -132,11 +132,11 @@ __ioManager:call("Register", ArrayList.new({ io }))
 
 Some things differ from Sunaba:
 
-- Bytes are binary strings (Lua strings), because FizzleRT has no `ByteArray`/
+- Bytes are binary strings (Lua strings), because BubbleRT has no `ByteArray`/
   `PackedByteArray` Variant yet.
 - `RemoteIo` and `IoInterfaceExtension` are not ported.
 - libsunaba's Haxe `sunaba.io` classes are not supported. They create their native objects
-  through GDScript factories and call them through the C# `TryCallResult`, and FizzleRT has
+  through GDScript factories and call them through the C# `TryCallResult`, and BubbleRT has
   neither. Lua and fizzle code calls `__ioManager` directly.
 
 ## Engine classes from Lua and fizzle
@@ -175,8 +175,8 @@ Godot's GDExtension. Its classes are used exactly like built-in ones: from Lua w
 `NativeObject.new` / `NativeReference.new`, from fizzle through the core library, and from
 C++ through `ClassDB`.
 
-**The interface** is `FizzleRT/extension/fizzlert_extension.h`, a plain C (C89) header, so an
-extension can be built with any compiler, including the Visual C++ 2008 that builds FizzleRT.
+**The interface** is `BubbleRT/extension/bubblert_extension.h`, a plain C (C89) header, so an
+extension can be built with any compiler, including the Visual C++ 2008 that builds BubbleRT.
 Nothing crosses it but pointers, integers and doubles: engine values (Variants) and objects
 are opaque pointers, and strings are UTF-8, copied into buffers the extension provides.
 
@@ -232,10 +232,10 @@ build), and `debug` or `release`. The entry whose tags all apply and are most in
 
 **Where extensions are loaded from:**
 
-- **Installed:** every `.fzext` in the `extensions` folder next to `FizzleRT.exe`, or in
-  `%FIZZLERT_EXTENSIONS%`, including subfolders. They are loaded at startup, before any
+- **Installed:** every `.fzext` in the `extensions` folder next to `BubbleRT.exe`, or in
+  `%BUBBLERT_EXTENSIONS%`, including subfolders. They are loaded at startup, before any
   initialization level runs.
-- **The command line:** `FizzleRT --ext my.fzext run app.fzx`. The `--ext` options come before
+- **The command line:** `BubbleRT --ext my.fzext run app.fzx`. The `--ext` options come before
   the command, and there may be several.
 - **Packages:** an app or library package (`.fzx`/`.fzl`) can contain `.fzext` files and their
   DLLs. DLLs can only be loaded from disk, so they are first copied to a temporary folder,
@@ -259,18 +259,18 @@ themselves.
 - An extension class's objects are made by name (`ClassDB::instantiate`, as scripts do). In
   C++, `memnew(RefCounted)` always makes a plain `RefCounted`.
 
-## The core library (fizzlert)
+## The core library (bubblert)
 
-`lib\fizzlert` is FizzleRT's core library, as libsunaba's `sunaba.core` and `sunaba.io`
+`lib\bubblert` is BubbleRT's core library, as libsunaba's `sunaba.core` and `sunaba.io`
 are Sunaba's. It is written in fizzle, built by `build.bat` into
-`build\libraries\fizzlert.fzl` and mounted for every app and build at `fizzlert://`:
+`build\libraries\bubblert.fzl` and mounted for every app and build at `bubblert://`:
 
 ```
-#import "fizzlert://FizzleRT.fz"
+#import "bubblert://BubbleRT.fz"
 
-using FizzleRT;          // App
-using FizzleRT.Core;     // BaseObject, Reference, Json, Convert, VariantType, ErrorCode
-using FizzleRT.IO;       // IoInterface, IoManager, FileSystemIo, IoInterfaceZip
+using BubbleRT;          // App
+using BubbleRT.Core;     // BaseObject, Reference, Json, Convert, VariantType, ErrorCode
+using BubbleRT.IO;       // IoInterface, IoManager, FileSystemIo, IoInterfaceZip
 
 class Hero extends BaseObject {
 	constructor() { super("Player"); }
@@ -308,7 +308,7 @@ other `BaseObject`s):
 - `App.fz`: `App.io` (the app's IoManager), `App.name`, `App.type`, `App.args`.
 - `Core/Native.fz`: the raw Lua bindings (`Variant`, `ArrayList`, `NativeDictionary`, `Callable`,
   `Signal`, `Vector2`, `Rect2`, `Color`, `NativeObject`, ...) as foreign classes. They come from
-  `require("fizzlert.<Global>")`, and the runtime registers those modules. The engine's
+  `require("bubblert.<Global>")`, and the runtime registers those modules. The engine's
   `Dictionary` is called `NativeDictionary` here, because fizzle has its own.
 
 `tests/projects/hello_fizzle` uses the library.

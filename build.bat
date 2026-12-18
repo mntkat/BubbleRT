@@ -1,5 +1,5 @@
 @echo off
-rem Builds FizzleRT.exe and the tests with Visual C++ 2008 (or any later MSVC) from the
+rem Builds BubbleRT.exe and the tests with Visual C++ 2008 (or any later MSVC) from the
 rem command line. Output goes to build\. Lua is compiled as C++ (/TP) so Lua errors unwind
 rem C++ destructors.
 rem
@@ -9,7 +9,7 @@ rem   build.bat test     release build, then run the tests
 
 setlocal
 set ROOT=%~dp0
-set SRC=%ROOT%FizzleRT
+set SRC=%ROOT%BubbleRT
 set OUT=%ROOT%build
 
 where cl >nul 2>nul
@@ -75,22 +75,22 @@ cl %CFLAGS% /Fo"%OBJ%\main\\" "%SRC%\main.cpp" "%ROOT%tests\test_main.cpp" | fin
 if not exist "%OBJ%\main\main.obj" exit /b 1
 
 echo Linking...
-lib /nologo /out:"%OBJ%\fizzlert.lib" "%OBJ%\lua\*.obj" "%OBJ%\core\*.obj" "%OBJ%\script\*.obj" "%OBJ%\io\*.obj" "%OBJ%\extension\*.obj" "%OBJ%\project\*.obj"
+lib /nologo /out:"%OBJ%\bubblert.lib" "%OBJ%\lua\*.obj" "%OBJ%\core\*.obj" "%OBJ%\script\*.obj" "%OBJ%\io\*.obj" "%OBJ%\extension\*.obj" "%OBJ%\project\*.obj"
 if errorlevel 1 exit /b 1
-link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\FizzleRT.exe" "%OBJ%\main\main.obj" "%OBJ%\fizzlert.lib"
+link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\BubbleRT.exe" "%OBJ%\main\main.obj" "%OBJ%\bubblert.lib"
 if errorlevel 1 exit /b 1
-link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\fizzlert_tests.exe" "%OBJ%\main\test_main.obj" "%OBJ%\fizzlert.lib"
+link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\bubblert_tests.exe" "%OBJ%\main\test_main.obj" "%OBJ%\bubblert.lib"
 if errorlevel 1 exit /b 1
 
 rem The fizzle compiler, from the fizzle repository next to this one, if it is there.
 if not exist "%OUT%\fizzle.lua" if exist "%ROOT%..\fizzle\bin\fizzle.lua" copy /y "%ROOT%..\fizzle\bin\fizzle.lua" "%OUT%\fizzle.lua" >nul
 
-rem The core fizzle library (lib\fizzlert), installed where every app and build finds it.
+rem The core fizzle library (lib\bubblert), installed where every app and build finds it.
 if not exist "%OUT%\libraries" mkdir "%OUT%\libraries"
-"%OUT%\FizzleRT.exe" build "%ROOT%lib\fizzlert\fizzlert.fzproj" -o "%OUT%\libraries\fizzlert.fzl"
-if errorlevel 1 (echo Building the fizzlert library failed. & exit /b 1)
+"%OUT%\BubbleRT.exe" build "%ROOT%lib\bubblert\bubblert.fzproj" -o "%OUT%\libraries\bubblert.fzl"
+if errorlevel 1 (echo Building the bubblert library failed. & exit /b 1)
 
-rem The sample native extension (tests\extensions\sample), plain C against fizzlert_extension.h:
+rem The sample native extension (tests\extensions\sample), plain C against bubblert_extension.h:
 rem test_extensions\sample is loaded by the tests as an installed extension, and sample_pkg.dll
 rem (its classes named Pkg...) goes into a test app package.
 set EXTOUT=%OUT%\test_extensions
@@ -104,10 +104,10 @@ cl %EXTFLAGS% /DSAMPLE_PREFIX=\"Pkg\" /Fo"%OBJ%\sample\\" /Fe"%EXTOUT%\sample_pk
 if errorlevel 1 (type "%OBJ%\sample.log" & exit /b 1)
 copy /y "%ROOT%tests\extensions\sample\sample.fzext" "%EXTOUT%\sample\sample.fzext" >nul
 
-echo Built %OUT%\FizzleRT.exe
+echo Built %OUT%\BubbleRT.exe
 
 if /i "%1"=="test" (
-	"%OUT%\fizzlert_tests.exe" "%ROOT%tests"
+	"%OUT%\bubblert_tests.exe" "%ROOT%tests"
 	if errorlevel 1 exit /b 1
 )
 exit /b 0

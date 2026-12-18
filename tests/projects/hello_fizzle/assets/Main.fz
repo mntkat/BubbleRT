@@ -1,12 +1,12 @@
-// A fizzle app on FizzleRT's core library (fizzlert://, from build\libraries\fizzlert.fzl):
+// A fizzle app on BubbleRT's core library (bubblert://, from build\libraries\bubblert.fzl):
 // engine objects as fizzle classes, signals, JSON and the app's file system. Reports back
 // through host.lua.
 #import "./Greeter.fz"
-#import "fizzlert://FizzleRT.fz"
+#import "bubblert://BubbleRT.fz"
 
-using FizzleRT;
-using FizzleRT.Core;
-using FizzleRT.IO;
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.IO;
 using Greeter;
 
 var host := require("host");
@@ -18,7 +18,7 @@ func expect(ok : Bool, what : String) {
 	}
 }
 
-var names : Array<String> = ["fizzle", "FizzleRT"];
+var names : Array<String> = ["fizzle", "BubbleRT"];
 foreach (var name : String in names) {
 	print(Greeter.Greeter.greet(name));
 }
@@ -81,7 +81,7 @@ expect(VariantType.Int == 2 && VariantType.Dictionary == 27, "VariantType");
 // The app and its file system.
 expect(App.name == "hello_fizzle" && App.type == "executable", "app " + App.name + " " + App.type);
 var io := App.io;
-expect(io.getPathUrls().contains("fizzlert://"), "fizzlert:// mounted");
+expect(io.getPathUrls().contains("bubblert://"), "bubblert:// mounted");
 expect(io.loadText("app://Greeter.fz").contains("namespace Greeter"), "app:// read");
 expect(io.loadText("app://missing.txt") == null, "missing file");
 io.saveData("user://save.json", { "score" : 42, "tags" : ["a", "b"] });

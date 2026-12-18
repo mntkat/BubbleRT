@@ -1,0 +1,250 @@
+// libsunaba's sunaba.io classes as fizzle classes, over the engine's IoInterface family.
+// Paths are URLs: "app://main.fz", "user://save.json".
+namespace BubbleRT.IO;
+
+using BubbleRT.Core;
+
+// A file system mounted at a URL root (pathUrl).
+class IoInterface extends Reference {
+	static get requestTypeFile() : Int {
+		return 0;
+	}
+	static get requestTypeFileList() : Int {
+		return 1;
+	}
+	static get requestTypeDirCreate() : Int {
+		return 2;
+	}
+	static get requestTypeDirExists() : Int {
+		return 3;
+	}
+
+	// `source` is the engine class to create, or an engine IoInterface to wrap.
+	constructor(?source : Any) {
+		super(source);
+	}
+
+	// Wraps an engine IoInterface in the fizzle class for its engine class.
+	static func wrapAny(native : Any) : IoInterface {
+		if (native == null) {
+			return null;
+		}
+		var ref : NativeReference = native;
+		if (ref.isNull()) {
+			return null;
+		}
+		if (ref.isClass("IoManager")) {
+			return new IoManager(native);
+		}
+		if (ref.isClass("FileSystemIo")) {
+			return new FileSystemIo(native);
+		}
+		if (ref.isClass("IoInterfaceZip")) {
+			return new IoInterfaceZip(native);
+		}
+		return new IoInterface(native);
+	}
+
+	get pathUrl() : String {
+		return handle.call("GetPathUrl").asString();
+	}
+	set pathUrl(value : String) {
+		handle.call("SetPathUrl", args1(value));
+	}
+
+	// The file on disk for a path, or "".
+	func getFilePath(path : String) : String {
+		return handle.call("GetFilePath", args1(path)).asString();
+	}
+
+	// The file's text, or null if there is no such file.
+	func loadText(path : String) : String {
+		return stringOrNull(handle.call("LoadText", args1(path)));
+	}
+
+	func saveText(path : String, text : String) : Void {
+		handle.call("SaveText", args2(path, text));
+	}
+
+	// The file's bytes as a string, or null if there is no such file.
+	func loadBytes(path : String) : String {
+		return stringOrNull(handle.call("LoadBytes", args1(path)));
+	}
+
+	func saveBytes(path : String, bytes : String) : Void {
+		handle.call("SaveBytes", args2(path, bytes));
+	}
+
+	// The file's JSON as fizzle values, or null.
+	func loadData(path : String) : Any {
+		var text := loadText(path);
+		if (text == null) {
+			return null;
+		}
+		return Json.parse(text);
+	}
+
+	func saveData(path : String, data : Any, indent : String = "  ") : Void {
+		saveText(path, Json.stringify(data, indent));
+	}
+
+	// Every file under this interface's root.
+	func getFileListAll(extension : String = "", recursive : Bool = true) : Array<String> {
+		var args := args1(extension);
+		args.append(recursive);
+		return Convert.toStringArray(handle.call("GetFileListAll", args).asArrayList());
+	}
+
+	func getFileList(path : String, extension : String = "", recursive : Bool = true) : Array<String> {
+		var args := args2(path, extension);
+		args.append(recursive);
+		return Convert.toStringArray(handle.call("GetFileList", args).asArrayList());
+	}
+
+	func fileExists(path : String) : Bool {
+		return handle.call("FileExists", args1(path)).asBool();
+	}
+
+	func deleteFile(path : String) : Void {
+		handle.call("DeleteFile", args1(path));
+	}
+
+	func moveFile(source : String, dest : String) : Void {
+		handle.call("MoveFile", args2(source, dest));
+	}
+
+	// 0 created, 1 failed, 2 already there.
+	func createDirectory(path : String) : Int {
+		return handle.call("CreateDirectory", args1(path)).asInt();
+	}
+
+	func deleteDirectory(path : String) : Void {
+		handle.call("DeleteDirectory", args1(path));
+	}
+
+	func directoryExists(path : String) : Bool {
+		return handle.call("DirectoryExists", args1(path)).asBool();
+	}
+
+	func getTempFilename() : String {
+		return handle.call("GetTempFilename").asString();
+	}
+
+	// Runs a request (one of the requestType constants) and calls `callback` with its result.
+	func request(path : String, requestType : Int, callback : Any) : Void {
+		var args := args2(path, requestType);
+		args.append(new Callable(callback));
+		handle.call("Request", args);
+	}
+
+	protected static func args1(a : Any) : ArrayList {
+		var list := new ArrayList();
+		list.append(a);
+		return list;
+	}
+
+	protected static func args2(a : Any, b : Any) : ArrayList {
+		var list := args1(a);
+		list.append(b);
+		return list;
+	}
+
+	protected static func stringOrNull(v : Variant) : String {
+		if (v.isNull()) {
+			return null;
+		}
+		return v.asString();
+	}
+}
+
+// A folder on disk mounted at a URL root.
+class FileSystemIo extends IoInterface {
+	// new FileSystemIo() or new FileSystemIo("C:/folder", "data://"); or an engine FileSystemIo.
+	constructor(?source : Any, ?pathUrl : String) {
+		super(source is String || source == null ? "FileSystemIo" : source);
+		if (source is String) {
+			open(source, pathUrl == null ? "files://" : pathUrl);
+		}
+	}
+
+	func open(path : String, pathUrl : String) : Void {
+		handle.call("Open", args2(path, pathUrl));
+	}
+
+	get path() : String {
+		return handle.call("GetPath").asString();
+	}
+	set path(value : String) {
+		handle.call("SetPath", args1(value));
+	}
+
+	func getFileUrl(path : String) : String {
+		return handle.call("GetFileUrl", args1(path)).asString();
+	}
+}
+
+// A read-only zip (.fzx, .fzl, .zip) mounted at a URL root.
+class IoInterfaceZip extends IoInterface {
+	// new IoInterfaceZip() or new IoInterfaceZip("game.fzx", "game://"); or an engine IoInterfaceZip.
+	constructor(?source : Any, ?pathUrl : String) {
+		super(source is String || source == null ? "IoInterfaceZip" : source);
+		if (source is String) {
+			loadFromPath(source, pathUrl == null ? "zip://" : pathUrl);
+		}
+	}
+
+	// Returns an ErrorCode (0 is Ok).
+	func loadFromPath(path : String, pathUrl : String) : Int {
+		return handle.call("LoadFromPath", args2(path, pathUrl)).asInt();
+	}
+
+	func loadFromBytes(bytes : String, pathUrl : String) : Int {
+		return handle.call("LoadFromBytes", args2(bytes, pathUrl)).asInt();
+	}
+
+	func getFileUrl(path : String) : String {
+		return handle.call("GetFileUrl", args1(path)).asString();
+	}
+}
+
+// Many IoInterfaces as one: reads try each, writes go to the one whose URL root matches.
+class IoManager extends IoInterface {
+	// A new, empty manager, or an engine IoManager to wrap.
+	constructor(?source : Any) {
+		super(source == null ? "IoManager" : source);
+	}
+
+	func register(io : IoInterface) : Void {
+		handle.call("Register", args1(io.native));
+	}
+
+	func unregister(io : IoInterface) : Void {
+		handle.call("Unregister", args1(io.native));
+	}
+
+	// Mounts a folder on disk at a URL root.
+	func registerPath(path : String, pathUrl : String) : Void {
+		handle.call("RegisterPath", args2(path, pathUrl));
+	}
+
+	func getPathUrls() : Array<String> {
+		return Convert.toStringArray(handle.call("GetPathUrls").asArrayList());
+	}
+
+	func isVirtualPath(path : String) : Bool {
+		return handle.call("IsVirtualPath", args1(path)).asBool();
+	}
+
+	// The interface mounted at a URL root, or null.
+	func getIoInterface(pathUrl : String) : IoInterface {
+		return IoInterface.wrapAny(handle.call("GetIoInterface", args1(pathUrl)).asReference());
+	}
+
+	func getFileUrl(path : String, pathUrl : String) : String {
+		return handle.call("GetFileUrl", args2(path, pathUrl)).asString();
+	}
+
+	func getFullPath(path : String) : String {
+		return handle.call("GetFullPath", args1(path)).asString();
+	}
+}

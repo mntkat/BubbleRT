@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates FizzleRT/core/method_bind.gen.h: MethodBind classes for 0..MAX_ARGS arguments.
+"""Generates BubbleRT/core/method_bind.gen.h: MethodBind classes for 0..MAX_ARGS arguments.
 
 C++03 has no variadic templates, so every arity is written out. Run it after changing the
 templates below:
@@ -12,7 +12,7 @@ import os
 MAX_ARGS = 6
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "FizzleRT", "core", "method_bind.gen.h")
+OUT = os.path.join(HERE, "..", "BubbleRT", "core", "method_bind.gen.h")
 
 
 def caster(t):

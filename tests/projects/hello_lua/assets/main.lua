@@ -29,7 +29,7 @@ assert(greet("lua") == "hello lua from hello_lib")
 local urls = call("GetPathUrls"):asArrayList()
 local mounted = {}
 for i = 0, urls:size() - 1 do mounted[urls:get(i):asString()] = true end
--- plus the installed libraries (fizzlert://)
+-- plus the installed libraries (bubblert://)
 assert(mounted["app://"] and mounted["hellolib://"] and mounted["user://"], "app://, hellolib:// and user://")
 
 -- user:// is the app's data folder on disk
