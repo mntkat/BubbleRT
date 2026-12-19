@@ -1,0 +1,9 @@
+{
+	"name": "pocket_chime",
+	"version": "1.0.0",
+	"rootUrl": "app://",
+	"type": "executable",
+	"language": "fizzle",
+	"assetsdir": "assets",
+	"luabin": "Main.fz"
+}

@@ -1,0 +1,58 @@
+#import "bubblert://BubbleRT.fz"
+
+using BubbleRT;
+
+func drawHarbor() : Void {
+	SDL12.clear(0x192541);
+	SDL12.fillRect(392, 26, 24, 24, 0xffddaa);
+	SDL12.fillRect(387, 22, 23, 21, 0x192541);
+	for (var i := 0; i < 32; i++) {
+		SDL12.fillRect((i * 71) % 480, 7 + (i * 37) % 82, 2, 2, 0xb3c9da);
+	}
+	for (var block := 0; block < 20; block++) {
+		var height := 14 + (block * 17) % 42;
+		var roof := 142 - height;
+		SDL12.fillRect(block * 24, roof, 22, height, 0x304460);
+		SDL12.fillRect(block * 24 + 4, roof + 7, 3, 4, 0xecc895);
+	}
+	SDL12.fillRect(0, 142, 480, 128, 0x1d4257);
+	for (var i := 0; i < 22; i++) {
+		SDL12.fillRect((i * 89) % 480, 150 + (i * 29) % 110, 6 + i % 14, 2, 0x356076);
+	}
+}
+
+var ferryBytes := App.io.loadBytes("app://ferry.bmp");
+if (ferryBytes == null) throw "Missing app://ferry.bmp";
+var ferry := SDL12.loadBmp(ferryBytes, 0xff00ff);
+SDL12.openWindow(480, 270, "Night Crossing  |  Space: pause  |  Esc: quit");
+var x := -72;
+var paused := false;
+var running := true;
+var demo := App.args.contains("--demo");
+while (running) {
+	var event := SDL12.pollEvent();
+	while (event != null) {
+		var kind := event.type;
+		if (kind == "quit") running = false;
+		if (kind == "key_down") {
+			var key := event.key;
+			if (key == "escape") running = false;
+			if (key == "space") paused = !paused;
+		}
+		event = SDL12.pollEvent();
+	}
+	if (!running) break;
+	drawHarbor();
+	// The sprite includes the wake extending 33 pixels behind the hull.
+	SDL12.drawSprite(ferry, x - 33, 173 + ((x + 72) / 18) % 2);
+	SDL12.present();
+	if (!paused) {
+		x += 3;
+		if (x > 512) {
+			if (demo) break;
+			x = -72;
+		}
+	}
+	SDL12.delay(16);
+}
+SDL12.closeWindow();

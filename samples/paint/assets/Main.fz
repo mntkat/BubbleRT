@@ -1,0 +1,150 @@
+// A paint program: mouse drawing on an image, saved to and loaded from user://.
+// Ported from FizzleRT's SDL3 "paint" example to the SDL 1.2 extension.
+//
+//   left mouse     paint            right mouse    erase
+//   1 - 6          pick a color     [ and ]        brush size
+//   C              clear            S              save (user://painting.bmp)
+//   escape         quit
+#import "bubblert://BubbleRT.fz"
+
+using BubbleRT;
+
+var LuaMath : Any = require("math");
+var SAVE := "user://painting.bmp";
+var WIDTH := 640;
+var HEIGHT := 480;
+var PALETTE_HEIGHT := 32;
+
+var colors : Array<Int> = [0x1a1a1a, 0xe63333, 0xffb31a, 0x33b34d, 0x3366e6, 0x994dcc];
+var WHITE := 0xffffff;
+var current := 1;
+var brush := 6;
+var hasLast := false; // whether (lastX, lastY) is where the mouse was while painting
+var lastX := 0;
+var lastY := 0;
+var leftDown := false;
+var rightDown := false;
+
+SDL12.openWindow(WIDTH, HEIGHT, "Paint");
+var demo := App.args.contains("--demo");
+
+// The picture: the last one saved, or a blank page.
+var canvas : SDL12Sprite = null;
+if (!demo && App.io.fileExists(SAVE)) {
+	canvas = SDL12.loadBmp(App.io.loadBytes(SAVE));
+	if (canvas.width != WIDTH || canvas.height != HEIGHT - PALETTE_HEIGHT) canvas = null;
+}
+if (canvas == null) {
+	canvas = SDL12.createImage(WIDTH, HEIGHT - PALETTE_HEIGHT);
+	SDL12.drawTo(canvas);
+	SDL12.clear(WHITE);
+	SDL12.drawToScreen();
+}
+
+// Screen coordinates; the canvas starts below the palette.
+func stamp(x : Int, y : Int, color : Int) : Void {
+	SDL12.drawTo(canvas);
+	SDL12.fillRect(x - Int(brush / 2), y - PALETTE_HEIGHT - Int(brush / 2), brush, brush, color);
+	SDL12.drawToScreen();
+}
+
+// Paints a line of stamps from the last point to (x, y), so fast strokes have no gaps.
+func strokeTo(x : Int, y : Int, color : Int) : Void {
+	if (hasLast) {
+		var dx := x - lastX;
+		var dy := y - lastY;
+		var steps := dx * dx > dy * dy ? (dx < 0 ? -dx : dx) : (dy < 0 ? -dy : dy);
+		var step := Int(brush / 3) + 1;
+		for (var i := 0; i <= steps; i += step) {
+			stamp(lastX + Int(dx * i / (steps == 0 ? 1 : steps)), lastY + Int(dy * i / (steps == 0 ? 1 : steps)), color);
+		}
+	}
+	stamp(x, y, color);
+	hasLast = true;
+	lastX = x;
+	lastY = y;
+}
+
+func paintAt(x : Int, y : Int) : Void {
+	if (y < PALETTE_HEIGHT) {
+		var swatch := Int(x / 40);
+		if (leftDown && swatch < colors.length) current = swatch;
+		hasLast = false;
+	} else if (leftDown) {
+		strokeTo(x, y, colors[current]);
+	} else if (rightDown) {
+		strokeTo(x, y, WHITE);
+	} else {
+		hasLast = false;
+	}
+}
+
+func save() : Void {
+	App.io.saveBytes(SAVE, SDL12.saveBmp(canvas));
+	print("Saved " + SAVE);
+}
+
+func drawPalette() : Void {
+	SDL12.fillRect(0, 0, WIDTH, PALETTE_HEIGHT, 0xd9d9d9);
+	for (var i := 0; i < colors.length; i++) {
+		if (i == current) SDL12.fillRect(i * 40 + 2, 2, 36, PALETTE_HEIGHT - 4, 0x000000);
+		SDL12.fillRect(i * 40 + 5, 5, 30, PALETTE_HEIGHT - 10, colors[i]);
+	}
+	// the brush, to the right
+	var size := brush < PALETTE_HEIGHT - 6 ? brush : PALETTE_HEIGHT - 6;
+	SDL12.fillRect(WIDTH - 24 - Int(size / 2), Int(PALETTE_HEIGHT / 2) - Int(size / 2), size, size, colors[current]);
+}
+
+var running := true;
+var frame := 0;
+while (running) {
+	var event := SDL12.pollEvent();
+	while (event != null) {
+		var kind := event.type;
+		if (kind == "quit") running = false;
+		if (kind == "mouse_down") {
+			if (event.button == 1) leftDown = true;
+			if (event.button == 3) rightDown = true;
+			hasLast = false;
+			paintAt(event.x, event.y);
+		}
+		if (kind == "mouse_motion") paintAt(event.x, event.y);
+		if (kind == "mouse_up") {
+			if (event.button == 1) leftDown = false;
+			if (event.button == 3) rightDown = false;
+			hasLast = false;
+		}
+		if (kind == "key_down") {
+			var key := event.key;
+			for (var i := 0; i < colors.length; i++) {
+				if (key == "" + (i + 1)) current = i;
+			}
+			if (key == "[" && brush > 2) brush -= 2;
+			if (key == "]" && brush < 40) brush += 2;
+			if (key == "c") {
+				SDL12.drawTo(canvas);
+				SDL12.clear(WHITE);
+				SDL12.drawToScreen();
+			}
+			if (key == "s") save();
+			if (key == "escape") running = false;
+		}
+		event = SDL12.pollEvent();
+	}
+	if (!running) break;
+	if (demo) {
+		// A wave in each color, drawn as if by the mouse; nothing is saved.
+		if (frame == 180) break;
+		current = Int(frame / 30);
+		leftDown = true;
+		if (frame % 30 == 0) hasLast = false;
+		var t := frame % 30;
+		paintAt(40 + t * 19, 90 + current * 60 + Int(20 * LuaMath.sin(t / 3.0)));
+		frame++;
+	}
+	SDL12.drawSprite(canvas, 0, PALETTE_HEIGHT);
+	drawPalette();
+	SDL12.present();
+	SDL12.delay(16);
+}
+SDL12.closeWindow();

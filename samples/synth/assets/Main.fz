@@ -1,0 +1,143 @@
+// A chiptune keyboard: square-wave notes made in code as WAV data and played with SDL12.
+// Hold the keys to play; the drawing shows which are down.
+// Ported from FizzleRT's SDL3 "synth" example to the SDL 1.2 extension.
+//
+//   A S D F G H J K    play C D E F G A B C        Z / X   octave down / up
+//   space              play a chord, looping       escape  quit
+#import "bubblert://BubbleRT.fz"
+
+using BubbleRT;
+
+var LuaString : Any = require("string");
+var LuaMath : Any = require("math");
+var RATE := 22050;
+
+var semitones : Array<Int> = [0, 2, 4, 5, 7, 9, 11, 12];
+var keyNames : Array<String> = ["a", "s", "d", "f", "g", "h", "j", "k"];
+
+func u16(n : Int) : String {
+	return LuaString.char(n % 256, Int(n / 256) % 256);
+}
+
+func u32(n : Int) : String {
+	return u16(n % 65536) + u16(Int(n / 65536));
+}
+
+// An 8-bit mono WAV file holding `samples`.
+func wavFile(samples : String) : String {
+	return "RIFF" + u32(36 + samples.length) + "WAVEfmt " + u32(16) + u16(1) + u16(1) + u32(RATE) + u32(RATE)
+			+ u16(1) + u16(8) + "data" + u32(samples.length) + samples;
+}
+
+// A square wave at `hz` for about `seconds`, fading out in four steps.
+func squareWave(hz : Float, seconds : Float) : String {
+	var half := Int(RATE / hz / 2);
+	if (half < 1) half = 1;
+	var cycles := Int(seconds * RATE / (half * 2) / 4);
+	var out := "";
+	foreach (var level in [48, 32, 20, 10]) {
+		var period : String = LuaString.rep(LuaString.char(128 + level), half) + LuaString.rep(LuaString.char(128 - level), half);
+		out += LuaString.rep(period, cycles);
+	}
+	return out;
+}
+
+func noteHz(semitone : Int) : Float {
+	return 261.63 * LuaMath.pow(2, semitone / 12.0);
+}
+
+// The notes of three octaves (semitones -12 to 24), made and decoded the first time they are played.
+var notes : Array<SDL12Sound> = [];
+for (var i := 0; i <= 36; i++) notes.append(null);
+func noteFor(semitone : Int) : SDL12Sound {
+	if (notes[semitone + 12] == null) {
+		notes[semitone + 12] = SDL12.loadSound(wavFile(squareWave(noteHz(semitone), 0.6)));
+	}
+	return notes[semitone + 12];
+}
+
+var octave := 0;
+var held : Array<Bool> = [false, false, false, false, false, false, false, false];
+var chordChannels : Array<Int> = [];
+
+func keyIndex(key : String) : Int {
+	for (var i := 0; i < keyNames.length; i++) {
+		if (key == keyNames[i]) return i;
+	}
+	return -1;
+}
+
+func press(key : String) : Void {
+	var i := keyIndex(key);
+	if (i >= 0) {
+		held[i] = true;
+		if (hasAudio) SDL12.playSound(noteFor(semitones[i] + octave * 12), 0.6);
+	}
+	if (key == "z" && octave > -1) octave -= 1;
+	if (key == "x" && octave < 1) octave += 1;
+	if (key == "space" && hasAudio) {
+		if (chordChannels.length > 0) {
+			foreach (var c in chordChannels) SDL12.stopChannel(c);
+			chordChannels.clear();
+		} else {
+			foreach (var s in [0, 4, 7]) chordChannels.append(SDL12.playSound(noteFor(s + octave * 12), 0.25, true));
+		}
+	}
+}
+
+func release(key : String) : Void {
+	var i := keyIndex(key);
+	if (i >= 0) held[i] = false;
+}
+
+var IVORY := 0xf2ede0;
+var LIT := 0xffbf4d;
+var DARK := 0x1f1f29;
+var DIM := 0x666673;
+func draw() : Void {
+	SDL12.clear(DARK);
+	for (var i := 0; i < 8; i++) {
+		SDL12.fillRect(16 + i * 56, 40, 52, 140, held[i] ? LIT : IVORY);
+	}
+	// the octave, as three marks
+	for (var o := -1; o <= 1; o++) {
+		SDL12.fillRect(220 + o * 20, 14, 12, 12, o == octave ? LIT : DIM);
+	}
+	if (chordChannels.length > 0) SDL12.fillRect(16, 14, 60, 12, LIT);
+	SDL12.present();
+}
+
+SDL12.openWindow(480, 200, "Synth - keys A to K");
+var hasAudio := SDL12.openAudio();
+if (!hasAudio) print("No sound device: the keys will light up silently.");
+var running := true;
+var demo := App.args.contains("--demo");
+var frame := 0;
+while (running) {
+	var event := SDL12.pollEvent();
+	while (event != null) {
+		var kind := event.type;
+		if (kind == "quit") running = false;
+		if (kind == "key_down") {
+			if (event.key == "escape") running = false;
+			press(event.key);
+		}
+		if (kind == "key_up") release(event.key);
+		event = SDL12.pollEvent();
+	}
+	if (!running) break;
+	if (demo) {
+		// Up the scale, then the chord for two seconds.
+		if (frame == 8 * 20 + 120) break;
+		if (frame < 8 * 20) {
+			if (frame % 20 == 0) press(keyNames[Int(frame / 20)]);
+			if (frame % 20 == 14) release(keyNames[Int(frame / 20)]);
+		}
+		if (frame == 8 * 20) press("space");
+		frame++;
+	}
+	draw();
+	SDL12.delay(16);
+}
+SDL12.stopAudio();
+SDL12.closeWindow();

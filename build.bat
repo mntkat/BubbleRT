@@ -104,10 +104,19 @@ cl %EXTFLAGS% /DSAMPLE_PREFIX=\"Pkg\" /Fo"%OBJ%\sample\\" /Fe"%EXTOUT%\sample_pk
 if errorlevel 1 (type "%OBJ%\sample.log" & exit /b 1)
 copy /y "%ROOT%tests\extensions\sample\sample.fzext" "%EXTOUT%\sample\sample.fzext" >nul
 
+echo Building SDL 1.2 extension...
+call "%ROOT%extensions\sdl12\build.bat"
+if errorlevel 1 exit /b 1
+
 echo Built %OUT%\BubbleRT.exe
 
 if /i "%1"=="test" (
 	"%OUT%\bubblert_tests.exe" "%ROOT%tests"
+	if errorlevel 1 exit /b 1
+	set "SDL_VIDEODRIVER=dummy"
+	set "SDL_AUDIODRIVER=dummy"
+	set "BUBBLERT_EXTENSIONS=%OUT%\extensions"
+	"%OUT%\BubbleRT.exe" "%ROOT%tests\extensions\sdl12.lua"
 	if errorlevel 1 exit /b 1
 )
 exit /b 0

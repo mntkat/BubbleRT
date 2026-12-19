@@ -1,0 +1,9 @@
+[configuration]
+entry_symbol = "sdl12_extension_init"
+compatibility_minimum = "1.0"
+
+[libraries]
+windows = "bin/bubblert_sdl12.dll"
+
+[dependencies]
+windows = ["bin/SDL.dll"]

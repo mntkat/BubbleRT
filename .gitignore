@@ -14,3 +14,4 @@ Release/
 
 # Packages built from projects
 tests/projects/*/bin/
+samples/*/bin/

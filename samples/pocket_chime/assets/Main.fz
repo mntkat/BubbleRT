@@ -1,0 +1,88 @@
+#import "bubblert://BubbleRT.fz"
+
+using BubbleRT;
+
+var keys : Array<String> = ["a", "s", "d"];
+var noteNames : Array<String> = ["C5", "E5", "G5"];
+var colors : Array<Int> = [0xeb8b6c, 0xeac46c, 0x77bbaa];
+var clips : Array<String> = [];
+foreach (var name in noteNames) {
+	var path := "app://" + name + ".wav";
+	var bytes := App.io.loadBytes(path);
+	if (bytes == null) throw "Missing note: " + path;
+	clips.append(bytes);
+}
+
+var active := -1;
+var glowFrames := 0;
+
+func strike(note : Int) : Void {
+	SDL12.playWav(clips[note]);
+	active = note;
+	glowFrames = 12;
+}
+
+func barTop(note : Int) : Int {
+	return 26 + note * 15;
+}
+
+func barLeft(note : Int) : Int {
+	return 22 + note * 90;
+}
+
+func drawBars() : Void {
+	SDL12.clear(0x292a3a);
+	SDL12.fillRect(12, 89, 268, 9, 0x625261);
+	SDL12.fillRect(12, 157, 268, 9, 0x625261);
+	for (var i := 0; i < keys.length; i++) {
+		var x := barLeft(i);
+		var y := barTop(i);
+		var height := 214 - 2 * y;
+		var rgb := colors[i];
+		if (i == active && glowFrames > 0) rgb = 0xffebc6;
+		SDL12.fillRect(x + 3, y + 4, 68, height, 0x191e2b);
+		SDL12.fillRect(x, y, 68, height, rgb);
+		SDL12.fillRect(x + 30, y + 10, 8, 4, 0x625261);
+		SDL12.fillRect(x + 30, y + height - 14, 8, 4, 0x625261);
+	}
+	SDL12.present();
+}
+
+SDL12.openWindow(292, 214, "Pocket Chime  |  Click or press A S D  |  Esc: quit");
+var running := true;
+var demo := App.args.contains("--demo");
+var frame := 0;
+while (running) {
+	var event := SDL12.pollEvent();
+	while (event != null) {
+		var kind := event.type;
+		if (kind == "quit") running = false;
+		if (kind == "key_down") {
+			var key := event.key;
+			if (key == "escape") running = false;
+			for (var i := 0; i < keys.length; i++) {
+				if (key == keys[i]) strike(i);
+			}
+		}
+		if (kind == "mouse_down" && event.button == 1) {
+			var x := event.x;
+			var y := event.y;
+			for (var i := 0; i < keys.length; i++) {
+				if (x >= barLeft(i) && x < barLeft(i) + 68 &&
+						y >= barTop(i) && y < 214 - barTop(i)) strike(i);
+			}
+		}
+		event = SDL12.pollEvent();
+	}
+	if (!running) break;
+	if (demo) {
+		if (frame == 36 * keys.length) break;
+		if (frame % 36 == 0) strike(frame / 36);
+		frame++;
+	}
+	drawBars();
+	if (glowFrames > 0) glowFrames--;
+	SDL12.delay(16);
+}
+SDL12.stopAudio();
+SDL12.closeWindow();

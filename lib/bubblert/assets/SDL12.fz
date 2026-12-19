@@ -1,0 +1,200 @@
+namespace BubbleRT;
+
+using BubbleRT.Core;
+
+// The native SDL12 extension owns the window and playback device.
+class SDL12 {
+	private static func command(method : String, ?args : Array<Any>) : Void {
+		var result := NativeObject.callStatic("SDL12", method, Convert.toArrayList(args));
+		if (result.isNull()) throw "SDL12." + method + " is unavailable";
+		if (!result.asBool()) throw "SDL12." + method + " failed: " + getError();
+	}
+
+	static func openWindow(width : Int, height : Int, title : String) : Void {
+		command("open_window", [width, height, title]);
+	}
+
+	static func closeWindow() : Void {
+		NativeObject.callStatic("SDL12", "close_window");
+	}
+
+	static func setTitle(title : String) : Void {
+		command("set_title", [title]);
+	}
+
+	static func clear(rgb : Int) : Void {
+		command("clear", [rgb]);
+	}
+
+	static func fillRect(x : Int, y : Int, width : Int, height : Int, rgb : Int) : Void {
+		command("fill_rect", [x, y, width, height, rgb]);
+	}
+
+	// fillRect, mixed with what is there: alpha 0 leaves it, 1 covers it.
+	static func blendRect(x : Int, y : Int, width : Int, height : Int, rgb : Int, alpha : Float) : Void {
+		command("blend_rect", [x, y, width, height, rgb, alpha]);
+	}
+
+	// The 0xRRGGBB color at (x, y) of the screen or image being drawn on, or -1 outside it.
+	static func getPixel(x : Int, y : Int) : Int {
+		return NativeObject.callStatic("SDL12", "get_pixel", Convert.toArrayList([x, y])).asInt();
+	}
+
+	// A black off-screen image. Draw on it after drawTo(image), then draw it with drawSprite.
+	static func createImage(width : Int, height : Int) : SDL12Sprite {
+		var result := NativeObject.callStatic("SDL12", "create_image", Convert.toArrayList([width, height]));
+		if (result.isNull()) throw "SDL12.create_image failed: " + getError();
+		return new SDL12Sprite(result.asReference());
+	}
+
+	// Sends clear, fillRect, blendRect, drawSprite and getPixel to an image.
+	static func drawTo(image : SDL12Sprite) : Void {
+		command("draw_to", [image]);
+	}
+
+	// Sends drawing back to the window.
+	static func drawToScreen() : Void {
+		NativeObject.callStatic("SDL12", "draw_to_screen");
+	}
+
+	// The bytes of a Windows BMP file, e.g. for App.io.saveBytes. loadBmp reads them back.
+	static func saveBmp(image : SDL12Sprite) : String {
+		var result := NativeObject.callStatic("SDL12", "save_bmp", Convert.toArrayList([image]));
+		if (result.isNull()) throw "SDL12.save_bmp failed: " + getError();
+		return result.asString();
+	}
+
+	// Decode the BMP once. A color key of -1 keeps every pixel opaque.
+	static func loadBmp(bytes : String, transparentRgb : Int = -1) : SDL12Sprite {
+		var result := NativeObject.callStatic("SDL12", "load_bmp", Convert.toArrayList([bytes, transparentRgb]));
+		if (result.isNull()) throw "SDL12.load_bmp failed: " + getError();
+		return new SDL12Sprite(result.asReference());
+	}
+
+	static func drawSprite(sprite : SDL12Sprite, x : Int, y : Int) : Void {
+		command("draw_sprite", [sprite, x, y]);
+	}
+
+	static func present() : Void {
+		command("present");
+	}
+
+	// A null result means the queue is empty.
+	static func pollEvent() : SDL12Event {
+		var result := NativeObject.callStatic("SDL12", "poll_event");
+		if (result.isNull()) return null;
+		return new SDL12Event(result.asDictionary());
+	}
+
+	// Pass PCM WAV bytes, e.g. App.io.loadBytes("app://chime.wav"). Each call replaces the
+	// clip the previous call started; sounds from playSound keep playing.
+	static func playWav(bytes : String) : Void {
+		command("play_wav", [bytes]);
+	}
+
+	// Opens the playback device, which playSound and playWav also do. False if there is none.
+	static func openAudio() : Bool {
+		return NativeObject.callStatic("SDL12", "open_audio").asBool();
+	}
+
+	// Decode PCM WAV bytes once, to play any number of times.
+	static func loadSound(bytes : String) : SDL12Sound {
+		var result := NativeObject.callStatic("SDL12", "load_sound", Convert.toArrayList([bytes]));
+		if (result.isNull()) throw "SDL12.load_sound failed: " + getError();
+		return new SDL12Sound(result.asReference());
+	}
+
+	// Mixes the sound in on a free channel (16 in all) and returns it for stopChannel.
+	static func playSound(sound : SDL12Sound, volume : Float = 1.0, loop : Bool = false) : Int {
+		var channel := NativeObject.callStatic("SDL12", "play_sound", Convert.toArrayList([sound, volume, loop])).asInt();
+		if (channel < 0) throw "SDL12.play_sound failed: " + getError();
+		return channel;
+	}
+
+	static func isPlaying(channel : Int) : Bool {
+		return NativeObject.callStatic("SDL12", "is_playing", Convert.toArrayList([channel])).asBool();
+	}
+
+	static func stopChannel(channel : Int) : Void {
+		NativeObject.callStatic("SDL12", "stop_channel", Convert.toArrayList([channel]));
+	}
+
+	// Stops every sound but keeps the device open.
+	static func stopSounds() : Void {
+		NativeObject.callStatic("SDL12", "stop_sounds");
+	}
+
+	// The master volume, from 0 to 1.
+	static func setVolume(volume : Float) : Void {
+		NativeObject.callStatic("SDL12", "set_volume", Convert.toArrayList([volume]));
+	}
+
+	static func getVolume() : Float {
+		return NativeObject.callStatic("SDL12", "get_volume").asFloat();
+	}
+
+	// Stops every sound and releases the playback device.
+	static func stopAudio() : Void {
+		NativeObject.callStatic("SDL12", "stop_audio");
+	}
+
+	static func delay(milliseconds : Int) : Void {
+		command("delay", [milliseconds]);
+	}
+
+	// Milliseconds since an arbitrary start; subtract two readings for elapsed time.
+	static func getTicks() : Int {
+		return NativeObject.callStatic("SDL12", "get_ticks").asInt();
+	}
+
+	static func getError() : String {
+		return NativeObject.callStatic("SDL12", "get_error").asString();
+	}
+}
+
+// The engine reference keeps the decoded SDL surface alive.
+class SDL12Sprite extends Reference {
+	constructor(source : NativeReference) {
+		super(source);
+	}
+
+	get width() : Int {
+		return NativeObject.callStatic("SDL12", "sprite_width", Convert.toArrayList([this])).asInt();
+	}
+
+	get height() : Int {
+		return NativeObject.callStatic("SDL12", "sprite_height", Convert.toArrayList([this])).asInt();
+	}
+}
+
+// Decoded PCM, kept alive by the engine reference and by any channel playing it.
+class SDL12Sound extends Reference {
+	constructor(source : NativeReference) {
+		super(source);
+	}
+
+	// In seconds.
+	get length() : Float {
+		return NativeObject.callStatic("SDL12", "sound_length", Convert.toArrayList([this])).asFloat();
+	}
+}
+
+// Read type first to determine which keyboard or mouse fields apply.
+class SDL12Event {
+	private var fields : NativeDictionary;
+
+	constructor(fields : NativeDictionary) {
+		this.fields = fields;
+	}
+
+	get type() : String { return fields.get("type").asString(); }
+	get key() : String { return fields.get("key", "").asString(); }
+	get sym() : Int { return fields.get("sym", 0).asInt(); }
+	get modifiers() : Int { return fields.get("mod", 0).asInt(); }
+	get x() : Int { return fields.get("x", 0).asInt(); }
+	get y() : Int { return fields.get("y", 0).asInt(); }
+	get dx() : Int { return fields.get("dx", 0).asInt(); }
+	get dy() : Int { return fields.get("dy", 0).asInt(); }
+	get button() : Int { return fields.get("button", 0).asInt(); }
+	get code() : Int { return fields.get("code", 0).asInt(); }
+}

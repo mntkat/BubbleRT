@@ -1,0 +1,125 @@
+// Bouncing balls: the window, drawing, mouse and keyboard events, and a frame loop.
+// Ported from FizzleRT's SDL3 "bounce" example to the SDL 1.2 extension.
+//
+//   click        add a ball where you click
+//   space        pause
+//   backspace    remove all balls
+//   escape       quit
+#import "bubblert://BubbleRT.fz"
+
+using BubbleRT;
+
+var LuaMath : Any = require("math");
+var WIDTH := 480;
+var HEIGHT := 320;
+
+// 0xRRGGBB from channels in 0..1.
+func rgb(r : Float, g : Float, b : Float) : Int {
+	return Int(r * 255 + 0.5) * 65536 + Int(g * 255 + 0.5) * 256 + Int(b * 255 + 0.5);
+}
+
+func hsv(h : Float, s : Float, v : Float) : Int {
+	var sector := Int(h * 6) % 6;
+	var f := h * 6 - Int(h * 6);
+	var p := v * (1 - s);
+	var q := v * (1 - f * s);
+	var t := v * (1 - (1 - f) * s);
+	if (sector == 0) return rgb(v, t, p);
+	if (sector == 1) return rgb(q, v, p);
+	if (sector == 2) return rgb(p, v, t);
+	if (sector == 3) return rgb(p, q, v);
+	if (sector == 4) return rgb(t, p, v);
+	return rgb(v, p, q);
+}
+
+var BACKGROUND := rgb(0.08, 0.09, 0.14);
+
+class Ball {
+	var x : Float;
+	var y : Float;
+	var vx : Float;
+	var vy : Float;
+	var size : Int;
+	var color : Int;
+
+	constructor(x : Float, y : Float) {
+		this.x = x;
+		this.y = y;
+		var angle : Float = LuaMath.random() * 6.283;
+		var speed : Float = 80 + LuaMath.random() * 160;
+		vx = LuaMath.cos(angle) * speed;
+		vy = LuaMath.sin(angle) * speed;
+		size = 8 + Int(LuaMath.random() * 16);
+		color = hsv(LuaMath.random(), 0.7, 1.0);
+	}
+
+	// Moves, bouncing off the walls, and falls a little.
+	func update(dt : Float, width : Int, height : Int) : Void {
+		vy += 200 * dt;
+		x += vx * dt;
+		y += vy * dt;
+		if (x < 0) { x = 0; vx = -vx; }
+		if (y < 0) { y = 0; vy = -vy; }
+		if (x + size > width) { x = width - size; vx = -vx; }
+		if (y + size > height) { y = height - size; vy = -vy * 0.9; }
+	}
+
+	func draw() : Void {
+		SDL12.blendRect(Int(x) + 3, Int(y) + 3, size, size, 0x000000, 0.3); // shadow
+		SDL12.fillRect(Int(x), Int(y), size, size, color);
+	}
+}
+
+var balls : Array<Ball> = [];
+var paused := false;
+
+SDL12.openWindow(WIDTH, HEIGHT, "Bounce - click to add balls");
+for (var i := 0; i < 12; i++) {
+	balls.append(new Ball(WIDTH / 2, HEIGHT / 3));
+}
+
+var running := true;
+var demo := App.args.contains("--demo");
+var frame := 0;
+var title := "";
+var last := SDL12.getTicks();
+while (running) {
+	var event := SDL12.pollEvent();
+	while (event != null) {
+		var kind := event.type;
+		if (kind == "quit") running = false;
+		if (kind == "mouse_down" && event.button == 1) balls.append(new Ball(event.x, event.y));
+		if (kind == "key_down") {
+			var key := event.key;
+			if (key == "escape") running = false;
+			if (key == "space") paused = !paused;
+			if (key == "backspace") balls.clear();
+		}
+		event = SDL12.pollEvent();
+	}
+	if (!running) break;
+	if (demo) {
+		// A ball drops in from the top every half second; four seconds in all.
+		if (frame == 240) break;
+		if (frame % 30 == 0) balls.append(new Ball(60 + (frame * 7) % (WIDTH - 120), 20));
+		frame++;
+	}
+	// Seconds since the last frame, capped so a stall does not fling the balls.
+	var now := SDL12.getTicks();
+	var dt := (now - last) / 1000.0;
+	if (dt > 0.05) dt = 0.05;
+	last = now;
+	if (!paused) {
+		foreach (var ball in balls) ball.update(dt, WIDTH, HEIGHT);
+	}
+	SDL12.clear(BACKGROUND);
+	foreach (var ball in balls) ball.draw();
+	SDL12.present();
+	var newTitle := "Bounce - " + balls.length + " balls" + (paused ? " (paused)" : "");
+	if (newTitle != title) {
+		title = newTitle;
+		SDL12.setTitle(title);
+	}
+	SDL12.delay(16);
+}
+SDL12.closeWindow();

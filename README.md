@@ -2,7 +2,7 @@
 
 A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows. It is built with
 Visual C++ 2008 (C++03), uses Lua 5.1, and only needs KERNEL32.dll (subsystem 5.00, so Windows
-2000 and later). SDL 1.2 is in the tree but not wired in yet.
+2000 and later). An optional native extension provides SDL 1.2 video, input and audio.
 
 It has six parts:
 
@@ -32,7 +32,8 @@ It has six parts:
 unwinds C++ destructors), and writes `build\BubbleRT.exe` and `build\bubblert_tests.exe`.
 It also builds the sample native extension (`tests\extensions\sample`) into
 `build\test_extensions` for the tests, copies the fizzle compiler (`..\fizzle\bin\fizzle.lua`) next to the exe and builds the
-core library (`lib\bubblert`) into `build\libraries\bubblert.fzl`. `build.bat
+core library (`lib\bubblert`) into `build\libraries\bubblert.fzl`. It builds the bundled
+SDL 1.2 sources with the Windows SDK and installs the extension in `build\extensions\sdl12`. `build.bat
 debug` makes a debug build. You can also open `BubbleRT.sln` in Visual Studio 2008 and build
 it there: the project is a console app with the same sources and settings.
 
@@ -259,6 +260,137 @@ themselves.
 - An extension class's objects are made by name (`ClassDB::instantiate`, as scripts do). In
   C++, `memnew(RefCounted)` always makes a plain `RefCounted`.
 
+## SDL 1.2 extension
+
+The extension registers the static class `SDL12`. Video starts when a script opens a
+window. This Lua script draws a rectangle and exits when the window closes or Escape is pressed.
+Save it as `window.lua` and run `.\build\BubbleRT.exe window.lua`.
+
+```lua
+local function sdl(method, ...)
+    return NativeObject.callStatic("SDL12", method, { ... }):asAny()
+end
+
+assert(sdl("open_window", 640, 480, "BubbleRT"), sdl("get_error"))
+local running = true
+while running do
+    local event = sdl("poll_event")
+    while event do
+        if event.type == "quit" or (event.type == "key_down" and event.key == "escape") then
+            running = false
+        end
+        event = sdl("poll_event")
+    end
+    sdl("clear", 0x182030)
+    sdl("fill_rect", 20, 20, 80, 60, 0xff8040)
+    sdl("present")
+    sdl("delay", 16)
+end
+sdl("close_window")
+```
+
+- `open_window(width, height, title)` sets a 32-bit software video mode. Calling it again
+  changes the mode of SDL's single window. `set_title(title)` renames the open window.
+  `clear(rgb)` and `fill_rect(x, y, width, height, rgb)` accept colors as `0xRRGGBB`.
+  `blend_rect(x, y, width, height, rgb, alpha)` mixes the color into what is already there,
+  from `0` (unchanged) to `1` (opaque). `get_pixel(x, y)` reads back a color, or returns -1
+  outside the surface. Call `present()` to display the result.
+- `create_image(width, height)` makes a black off-screen `SDL12Sprite`. After
+  `draw_to(sprite)`, the calls `clear`, `fill_rect`, `blend_rect`, `draw_sprite` and
+  `get_pixel` work on that image instead of the window, until `draw_to_screen()`. Any sprite can
+  be a target, and images work without a window. `sprite_width(sprite)` and
+  `sprite_height(sprite)` give its size. `save_bmp(sprite)` returns the bytes of a BMP file,
+  which `load_bmp` reads back. SDL 1.2 has no PNG support.
+- `load_bmp(bytes, transparentRgb = -1)` decodes an uncompressed Windows RGB BMP
+  into a reference-counted `SDL12Sprite`. Pass a binary string from the app's assets.
+  Omit the color key for an opaque sprite, or pass an RGB color to make that color
+  transparent. On failure the method returns nil and sets `get_error()`.
+- `draw_sprite(sprite, x, y)` draws the sprite at its original size, with its top-left
+  corner at `(x, y)`. Parts outside the window are clipped. The decoded sprite can be
+  reused after closing and reopening a window. Its last reference releases the surface.
+- `get_ticks()` returns the milliseconds since an arbitrary start. Subtract two readings
+  to time a frame.
+- `poll_event()` returns nil when the queue is empty. Each event has a `type`. Keyboard
+  events (`key_down`, `key_up`) include the SDL key name, symbol and modifier mask in
+  `key`, `sym` and `mod`. Mouse events carry `x` and `y`, plus `dx` and `dy` for
+  `mouse_motion` or `button` for `mouse_down` and `mouse_up`. Window events include
+  `quit` and `expose`. Other events carry their numeric SDL type in `code`.
+- Audio goes through a 16-channel mixer on one playback device. The device opens at 44.1 kHz
+  16-bit stereo on the first sound, or with `open_audio()`, which returns false without one.
+  It stays open until `stop_audio()`. The extension accepts mono or stereo PCM WAV at 8 or
+  16 bits and 8000–192000 Hz, and resamples it to the device format.
+  - `load_sound(bytes)` decodes WAV bytes once into a reference-counted `SDL12Sound`, or
+    returns nil. Pass a binary string, for example
+    `__ioManager:call("LoadBytes", { "app://sound.wav" }):asString()` in a packaged app.
+    `sound_length(sound)` is its length in seconds.
+  - `play_sound(sound, volume = 1, loop = false)` mixes it in on a free channel and returns
+    the channel number, or -1 when all 16 channels are busy.
+  - `is_playing(channel)` and `stop_channel(channel)` check and stop one channel.
+    `stop_sounds()` stops them all. `set_volume(volume)` and `get_volume()` control the
+    master volume from 0 to 1.
+  - A channel keeps its sound alive until the sound ends or the channel stops.
+  - `play_wav(bytes)` plays one clip without keeping an `SDL12Sound`. Each call replaces
+    the clip that the previous call started.
+  - `stop_audio()` stops everything and releases the device.
+- Window setup, drawing, presentation, playback and `delay(milliseconds)` return a
+  boolean. Read `get_error()` immediately after a failure. Unloading the extension closes
+  its window and audio device.
+
+To distribute it as an installed extension, copy `build\extensions\sdl12` into the
+runtime's `extensions` directory. To bundle it with one app, copy that folder into the
+app's assets and use a runtime without a second installed copy. The descriptor lists
+`bin/SDL.dll` as a dependency so the package loader extracts it alongside the binding.
+
+The bundled SDL 1.2 has one local change, in `src/audio/windib/SDL_dibaudio.c`.
+`DIB_WaitDone` now treats a buffer that was never queued as finished. Before, closing the
+audio device right after opening it could wait forever.
+
+### Fizzle sample apps
+
+Import `bubblert://BubbleRT.fz` and use the `BubbleRT` namespace to call the typed
+`SDL12` wrapper. For example, `SDL12.openWindow(480, 270, "Harbor")` opens a window,
+and `SDL12.playWav(App.io.loadBytes("app://C5.wav"))` plays a packaged clip.
+`SDL12.pollEvent()` returns an `SDL12Event`, or `null` when the queue is empty.
+Read `event.type` to select the relevant fields, such as `event.key` for a key press
+or `event.x`, `event.y` and `event.button` for a mouse click. When an SDL operation
+reports failure, the wrapper throws with the method name and SDL's error message.
+
+Night Crossing loads the ferry before entering its frame loop. Each frame draws the
+harbor, then the sprite, then calls `SDL12.present()`.
+
+```fizzle
+var ferry := SDL12.loadBmp(App.io.loadBytes("app://ferry.bmp"), 0xff00ff);
+// Draw at the current position inside the frame loop.
+SDL12.drawSprite(ferry, x, y);
+```
+
+| Sample | What to try |
+| --- | --- |
+| [Night Crossing](samples/night_crossing/assets/Main.fz) | Watch the ferry cross the harbor. Press **Space** to pause or resume the animation. |
+| [Pocket Chime](samples/pocket_chime/assets/Main.fz) | Click a bar or press **A**, **S** or **D** to play C, E or G. Each strike lights the bar and plays a PCM WAV loaded from the app package. |
+| [Bounce](samples/bounce/assets/Main.fz) | Click to add a ball. **Space** pauses, **Backspace** removes every ball. |
+| [Paint](samples/paint/assets/Main.fz) | Paint with the left mouse button and erase with the right. **1**–**6** pick a color, **[** and **]** resize the brush, **C** clears and **S** saves to `user://painting.bmp`, which is reloaded at the next start. |
+| [Synth](samples/synth/assets/Main.fz) | Press **A** to **K** to play a C major scale made in code as square-wave WAVs. Notes overlap. **Z** and **X** change the octave, and **Space** starts or stops a looping chord. |
+
+Bounce, Paint and Synth are ports of FizzleRT's SDL3 examples. Bounce draws see-through
+shadows and times its frames with `getTicks`. Paint draws on an off-screen image. Synth mixes
+notes on separate channels. The one difference from FizzleRT is that Paint saves a BMP file
+instead of a PNG.
+
+From the repository root, run `.\build.bat` once to build BubbleRT, the Fizzle core library
+and the SDL extension. Then build and run a sample by name. For example:
+
+```powershell
+.\build\BubbleRT.exe build samples\night_crossing\night_crossing.fzproj
+.\build\BubbleRT.exe run samples\night_crossing\bin\night_crossing.fzx
+```
+
+Replace `night_crossing` with `pocket_chime`, `bounce`, `paint` or `synth` to run another sample.
+Press **Esc** or close the window to exit. For a hands-off preview, append `-- --demo`
+to the run command. Night Crossing exits after one crossing, Pocket Chime plays all three
+notes, Bounce drops in eight balls, Paint draws a wave in each color without saving, and
+Synth plays the scale followed by about two seconds of the chord.
+
 ## The core library (bubblert)
 
 `lib\bubblert` is BubbleRT's core library, as libsunaba's `sunaba.core` and `sunaba.io`
@@ -326,9 +458,11 @@ The native extension tests load the sample extension as an installed one
 carries its own build of the sample, and check unloading and objects that outlive their
 extension. Without the DLLs, these tests are skipped.
 
+`build.bat test` also runs `tests/extensions/sdl12.lua` with SDL's dummy video and audio
+drivers to exercise the installed extension without opening a window or a sound device.
+
 ## Not done yet
 
-- SDL 1.2: no window, input or audio yet. The bundled `SDL-1.2-main` is not built.
 - Packages do not record the libraries they need: `"libraries"` is used at build time only,
   and running an app mounts the installed and `--lib` libraries.
 - Script classes (`NativeObject.new` with a script type other than 0) and Sunaba's other API

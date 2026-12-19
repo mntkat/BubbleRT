@@ -176,7 +176,9 @@ void DIB_WaitDone(_THIS)
 	do {
 		left = NUM_BUFFERS;
 		for ( i=0; i<NUM_BUFFERS; ++i ) {
-			if ( wavebuf[i].dwFlags & WHDR_DONE ) {
+			/* BubbleRT: a buffer that was prepared but never queued is never
+			   marked WHDR_DONE, so closing right after opening spun forever. */
+			if ( !(wavebuf[i].dwFlags & WHDR_INQUEUE) ) {
 				--left;
 			}
 		}
