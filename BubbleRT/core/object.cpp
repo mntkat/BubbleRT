@@ -837,7 +837,9 @@ String Object::to_string() {
 
 void Object::_free_bind() {
 	ERR_FAIL_COND_MSG(_is_ref_counted, "Can't free a RefCounted object.");
-	memdelete(this);
+	if (!_free_later()) {
+		memdelete(this);
+	}
 }
 
 static bool object_is_instance_valid(const Variant &p_object) {

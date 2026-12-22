@@ -44,6 +44,8 @@
 								<HBoxContainer separation="8">
 									<Button name="greet" text="Greet" tooltipText="Says hello in the log"/>
 									<Button name="open" text="Open a popup"/>
+									<Button name="openWindow" text="Open a window"/>
+									<Button name="ask" text="Ask in a dialog"/>
 									<Button text="Disabled" disabled="true"/>
 								</HBoxContainer>
 							</VBoxContainer>
@@ -64,6 +66,22 @@ Emoji have to wait, but こんにちは does not.</TextEdit>
 				</HSplitContainer>
 			</MarginContainer>
 		</VBoxContainer>
+		<Window name="notesWindow" title="Notes" size="320, 220" visible="false">
+			<MarginContainer fullRect="true" margin="8">
+				<TextEdit name="notesText" placeholderText="A window of its own"/>
+			</MarginContainer>
+		</Window>
+		<Window name="dialog" title="A question" size="280, 110" visible="false" exclusive="true" resizable="false">
+			<CenterContainer fullRect="true">
+				<VBoxContainer separation="12">
+					<Label text="The main window waits for an answer."/>
+					<HBoxContainer separation="8" alignment="center">
+						<Button name="yes" text="Yes"/>
+						<Button name="no" text="No"/>
+					</HBoxContainer>
+				</VBoxContainer>
+			</CenterContainer>
+		</Window>
 		<PopupPanel name="popup">
 			<MarginContainer margin="12">
 				<VBoxContainer separation="10">

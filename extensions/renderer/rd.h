@@ -1,7 +1,7 @@
 /* rd.h - the interface between the Renderer extension's core (renderer.c) and its graphics
  * backends: Direct3D 9 (rd_d3d9.c) and OpenGL 1.1, 2.0 and ES 2.0 (rd_gl.c).
  *
- * The core owns the window, the matrices, textures' and meshes' pixels and vertices, and all
+ * The core owns the windows, the matrices, textures' and meshes' pixels and vertices, and all
  * argument checking. A backend only turns that into API calls. Everything is C89, for Visual
  * C++ 2008.
  *
@@ -78,6 +78,13 @@ typedef struct RdBackend {
 	 * top, 3 bytes (red, green, blue) a pixel. Returns 0 on failure. */
 	int (*read_pixels)(int x, int y, int w, int h, unsigned char *rgb);
 	int (*present)(void);
+	/* More windows on the same device, which share its textures and meshes. The main window, given
+	 * to open, is NULL. clear, draw, read_pixels, resize and present are for the selected one. The
+	 * core destroys these before close, and never the selected one. They do not wait for vsync:
+	 * several windows that did would share the frame rate. */
+	RdHandle (*window_create)(HWND window, int width, int height, char *error);
+	void (*window_destroy)(RdHandle target);
+	int (*window_select)(RdHandle target);
 } RdBackend;
 
 extern const RdBackend rd_d3d9_backend;

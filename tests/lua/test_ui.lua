@@ -259,4 +259,51 @@ child(w, "b"):connect("pressed", function() child(w, "b"):free() end)
 click(child(w, "b")) frame()
 eq(call(w, "get_child_count"), 0)
 drop(w)
+
+-- Windows in the tree: their own size, focus, input and popups.
+local main_root = root
+w = show([[<bxml fullscreen="true"><body>
+	<LineEdit name="outer" text="out"/>
+	<VBoxContainer name="column" position="0, 100">
+		<Window name="win" size="200, 100" visible="false">
+			<Control name="fill" fullRect="true" mouseFilter="ignore"><Button name="b" position="20, 30" text="x"/></Control>
+			<LineEdit name="inner"/>
+		</Window>
+	</VBoxContainer>
+</body></bxml>]])
+local win, outer, inner = child(w, "win"), child(w, "outer"), child(w, "inner")
+eq(call(child(w, "column"), "get_combined_minimum_size").y, 0, "a window takes no room")
+eq(call(child(w, "b"), "is_visible_in_tree"), false)
+eq(rect(child(w, "fill")), "0,0,200,100", "fills its window")
+eq(call(child(w, "b"), "get_global_position").y, 30, "positions are in the window")
+eq(call(win, "get_parent_window"):call("get_instance_id", {}):asInt(), root:call("get_instance_id", {}):asInt())
+win:set("size", Vector2i.new(260, 120)) frame()
+eq(rect(child(w, "fill")), "0,0,260,120")
+call(win, "show")
+eq(call(child(w, "b"), "is_visible_in_tree"), true)
+call(outer, "grab_focus") call(inner, "grab_focus")
+eq(call(outer, "has_focus"), true, "each window has a focus") eq(call(inner, "has_focus"), true)
+press(TAB) eq(call(outer, "has_focus"), true, "Tab stays in the window")
+local pressed = 0
+child(w, "b"):connect("pressed", function() pressed = pressed + 1 end)
+click(child(w, "b")) eq(pressed, 0, "a click in the other window")
+root = win click(child(w, "b")) eq(pressed, 1, "a click in its window") root = main_root
+
+-- An exclusive one takes the input of the window it is in.
+call(outer, "grab_focus") press(HOME)
+type_text("a") eq(get(outer, "text"), "aout")
+win:set("exclusive", true)
+eq(call(root, "is_blocked"), true)
+type_text("b") eq(get(outer, "text"), "aout", "typing in a blocked window")
+call(win, "close")
+eq(get(win, "visible"), false) eq(call(root, "is_blocked"), false)
+type_text("c") eq(get(outer, "text"), "acout")
+
+-- A window freed by its own button goes at the end of the frame.
+call(win, "show")
+child(w, "b"):connect("pressed", function() win:free() end)
+root = win click(child(w, "b")) root = main_root
+eq(call(child(w, "column"), "get_child_count"), 1) frame()
+eq(call(child(w, "column"), "get_child_count"), 0)
+drop(w)
 eq(call(root, "get_child_count"), 0)

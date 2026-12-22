@@ -11,7 +11,12 @@ CanvasItem::CanvasItem() :
 		visible(true), top_level(false), modulate(1, 1, 1, 1), self_modulate(1, 1, 1, 1) {}
 
 Window *CanvasItem::get_window() const {
-	return get_tree() ? Object::cast_to<Window>(get_tree()->get_root()) : NULL;
+	for (Node *n = get_tree() ? get_parent() : NULL; n; n = n->get_parent()) {
+		if (Window *window = Object::cast_to<Window>(n)) {
+			return window;
+		}
+	}
+	return NULL;
 }
 
 void CanvasItem::set_visible(bool p_visible) {
@@ -48,6 +53,9 @@ bool CanvasItem::is_visible_in_tree() const {
 		const CanvasItem *item = Object::cast_to<CanvasItem>(n);
 		if (item && !item->visible) {
 			return false;
+		}
+		if (const Window *window = Object::cast_to<Window>(n)) {
+			return window->is_visible();
 		}
 	}
 	return true;
@@ -358,6 +366,9 @@ Vector2 Control::get_global_position() const {
 	Vector2 out;
 	for (const Node *n = this; n; n = n->get_parent()) {
 		const Control *c = Object::cast_to<Control>(n);
+		if (Object::cast_to<Window>(n)) {
+			break;
+		}
 		if (c) {
 			out += c->position;
 			if (c->top_level) {

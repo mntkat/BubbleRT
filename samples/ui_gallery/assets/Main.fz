@@ -51,6 +51,25 @@ class Gallery extends Widget {
 		var closePopup : Button = find("closePopup");
 		closePopup.onPressed(() => { popup.hide(); });
 
+		// Windows of their own.
+		var notes : Window = find("notesWindow");
+		var openWindow : Button = find("openWindow");
+		openWindow.onPressed(() => {
+			notes.show();
+			notes.grabFocus();
+		});
+		notes.onCloseRequested(() => { write("Closed the notes"); });
+		var dialog : Window = find("dialog");
+		var ask : Button = find("ask");
+		ask.onPressed(() => { dialog.popupCentered(); });
+		foreach (var name : String in ["yes", "no"]) {
+			var answer : Button = find(name);
+			answer.onPressed(() => {
+				dialog.hide();
+				write("The answer is " + answer.text);
+			});
+		}
+
 		var many : VBoxContainer = find("many");
 		for (var i := 1; i <= 40; i++) {
 			var button := new Button();
@@ -88,7 +107,10 @@ tree.root.renderingBackend = option("--backend", "");
 tree.root.hidden = demo;
 tree.root.addChild(new Gallery());
 if (demo) {
+	var dialog : Any = tree.root.findChild("dialog", true);
+	dialog.show();
 	for (var i := 0; i < 5; i++) tree.process(0.016);
+	if (!dialog.isOpen()) throw "The dialog did not open";
 	print("ui_gallery: " + tree.root.getChildCount() + " widget, " + (tree.root.isOpen() ? "open" : "not open"));
 } else {
 	tree.run();

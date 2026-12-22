@@ -478,7 +478,14 @@ r("close_window")
 - **Events.** `poll_event()` returns the same events as SDL12 (`quit`, `key_down`/`key_up` with
   SDL-style key names, `mouse_motion`, `mouse_down`/`mouse_up`). It also returns `text`,
   `mouse_wheel`, `mouse_leave`, `resize`, `expose`, `focus_gained` and `focus_lost`. `wait_events(ms)`
-  sleeps until there is one.
+  sleeps until there is one. Each has the id of its `window`.
+- **More windows.** `create_window(width, height, title, flags = FLAG_RESIZABLE, owner = 0)` opens
+  another window on the same device and returns its id. Windows share textures and meshes. Drawing,
+  `present`, `get_pixel`, `get_width`, `set_title`, `set_cursor`, `resize_window`, `move_window`,
+  `center_window`, `show_window` and `enable_window` are about the one picked with
+  `select_window(id)`, which starts it as `begin_2d` does. `get_window()` is its id. Closing one of
+  these gives a `window_close` event rather than `quit`; `destroy_window(id)` closes it, and
+  `close_window` closes them all. Only the main window waits for vsync.
 - **Readback and timing.** `get_pixel(x, y)` reads the frame drawn so far, before `present()`.
   `read_pixels(x, y, width, height)` reads a rectangle as RGB bytes, for screenshots.
   `get_ticks`, `delay` and `get_error` work as in SDL12.
@@ -621,10 +628,35 @@ parent must be freed by hand.
 `SceneTree` runs a tree. `run()` goes on until `quit()`; `process(delta)` runs one frame, for apps
 with their own loop. Its `root` is the `Window`. The window opens at the first frame, is drawn
 again only when something changed, and quits the tree when closed (unless `auto_accept_quit` is
-off; `close_requested` is emitted either way). There is one window: popups and tooltips are drawn
-inside it. With `headless` on it never opens, but layout and `push_input(event)` work, which is how
+off; `close_requested` is emitted either way). Popups and tooltips are
+drawn inside their window. With `headless` on it never opens, but layout and `push_input(event)` work, which is how
 the tests click buttons. To draw a game under the UI, turn on `transparent_bg` and draw with
 `Renderer` in the `draw_background` signal.
+
+A `Window` anywhere below the root is another window of the desktop, for a tool or a dialog. It is
+open while it is `visible`, and what is in it is laid out in it, with its own focus and popups. It
+takes the theme of what it is in.
+
+```
+var about := new Window();
+about.title = "About";
+about.size = new Vector2i(300, 150);
+about.exclusive = true;
+about.addChild(new AboutBox());
+tree.root.addChild(about);
+```
+
+- `show()`, `hide()` and `popupCentered(size)`. The close button emits `close_requested` and hides the
+  window, unless `auto_accept_quit` is off.
+- `position` is on the screen. Without one, the window opens over the window it is in.
+- `transient` keeps it above the window it is in, and closes it with that one. `exclusive` also stops
+  that window's input until this one is hidden, as a dialog does.
+- `size` and `position` can be changed while it is open; `resizable` and `transient` count when it opens.
+- `hidden` is for tests: the window is open but never shown. To take a window away, use `visible`.
+
+Closing the root's window ends the tree, and closes the others. All windows are drawn when anything in
+one of them changes. In BXML, write `<Window title="About" size="300, 150" visible="false">` with its
+controls in it.
 
 ### Controls
 
@@ -699,7 +731,7 @@ extension. Without the DLLs, these tests are skipped.
 
 `build.bat test` also runs `tests/extensions/sdl12.lua` with SDL's dummy video and audio
 drivers to exercise the installed extension without opening a window or a sound device. It then
-runs `tests/extensions/renderer.lua`, which draws on every backend in a hidden window and checks
+runs `tests/extensions/renderer.lua`, which draws on every backend in hidden windows and checks
 the pixels: edges, text, blending, texture orientation, transforms, depth, lighting and culling. Backends
 that cannot start on the machine are skipped, but at least one must run.
 

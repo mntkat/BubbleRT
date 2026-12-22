@@ -128,5 +128,7 @@ if /i "%1"=="test" (
 	if errorlevel 1 exit /b 1
 	"%OUT%\BubbleRT.exe" "%ROOT%tests\extensions\renderer.lua"
 	if errorlevel 1 exit /b 1
+	"%OUT%\BubbleRT.exe" "%ROOT%tests\extensions\ui_windows.lua"
+	if errorlevel 1 exit /b 1
 )
 exit /b 0

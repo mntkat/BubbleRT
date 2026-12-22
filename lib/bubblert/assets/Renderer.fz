@@ -39,6 +39,31 @@ class Renderer {
 
 	static func closeWindow() : Void { run("close_window"); }
 	static func isOpen() : Bool { return call("is_open").asBool(); }
+
+	// Another window on the open device, which draws the same textures and meshes. Gives its id.
+	// `owner` is the id of a window it stays above and closes with. flags is FLAG_RESIZABLE by default.
+	static func createWindow(width : Int, height : Int, title : String, flags : Int = 4, owner : Int = 0) : Int {
+		var id := call("create_window", [width, height, title, flags, owner]).asInt();
+		if (id == 0) throw "Renderer.create_window failed: " + getError();
+		return id;
+	}
+
+	static func destroyWindow(id : Int) : Void { command("destroy_window", [id]); }
+	// Drawing, pixels, present, the size, title and cursor and the functions below are about the
+	// selected window: the main one at first. Selecting another starts as after begin2d.
+	static func selectWindow(id : Int) : Void { command("select_window", [id]); }
+	// The selected window's id, or 0 with none open. An event's `window` is one of these.
+	static func getWindow() : Int { return call("get_window").asInt(); }
+	static func resizeWindow(width : Int, height : Int) : Void { command("resize_window", [width, height]); }
+	// The top-left corner of the drawing area, on the screen.
+	static func moveWindow(x : Int, y : Int) : Void { command("move_window", [x, y]); }
+	static func getWindowPosition() : Array<Int> { return Convert.toArray(call("get_window_position").asArrayList()); }
+	// Over another window or, with 0, on its screen.
+	static func centerWindow(over : Int = 0) : Void { command("center_window", [over]); }
+	static func showWindow(shown : Bool = true) : Void { command("show_window", [shown]); }
+	// A disabled window gets no input, as under a dialog.
+	static func enableWindow(enabled : Bool) : Void { command("enable_window", [enabled]); }
+
 	static func setTitle(title : String) : Void { command("set_title", [title]); }
 
 	// The backend in use: "d3d9", "gl20", "gles2" or "gl11", or "" with no window.
@@ -270,6 +295,8 @@ class RendererEvent {
 	}
 
 	get type() : String { return fields.get("type").asString(); }
+	// The id of the window it is from: see Renderer.getWindow.
+	get window() : Int { return fields.get("window", 0).asInt(); }
 	get key() : String { return fields.get("key", "").asString(); }
 	get sym() : Int { return fields.get("sym", 0).asInt(); }
 	get modifiers() : Int { return fields.get("mod", 0).asInt(); }

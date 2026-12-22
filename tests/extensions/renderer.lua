@@ -222,6 +222,57 @@ local function check_backend(name)
 	assert(r("delay", 20))
 	assert(r("get_ticks") >= ticks + 15)
 
+	-- More windows on the same device: their own size and pixels, shared textures.
+	local main = r("get_window")
+	assert(main > 0 and event == nil)
+	local second = r("create_window", 200, 150, "second", HIDDEN)
+	assert(second > 0, name .. " create_window: " .. r("get_error"))
+	local owned = r("create_window", 180, 120, "owned", HIDDEN, second)
+	assert(owned > 0 and owned ~= second and r("get_window") == main)
+	assert(r("clear", 0xff0000))
+	assert(r("select_window", second), r("get_error"))
+	assert(r("get_width") == 200 and r("get_height") == 150, name .. " second window size")
+	assert(r("clear", 0x0000ff) and r("fill_rect", 190, 140, 10, 10, 0x00ff00))
+	assert(r("draw_texture", checker, 0, 0, 8, 8))
+	near(r("get_pixel", 1, 1), 0xff0000, 4, name .. " shared texture")
+	near(r("get_pixel", 195, 145), 0x00ff00, 0, name .. " second window corner")
+	near(r("get_pixel", 189, 139), 0x0000ff, 0, name .. " second window background")
+	assert(r("select_window", owned) and r("clear", 0xffff00))
+	near(r("get_pixel", 179, 119), 0xffff00, 0, name .. " owned window")
+	assert(r("begin_3d") and r("look_at", 0, 0, 3, 0, 0, 0) and r("draw_mesh", cube), r("get_error"))
+	assert(r("present"))
+	assert(r("select_window", main))
+	near(r("get_pixel", 1, 1), 0xff0000, 0, name .. " main window's own pixels")
+	assert(r("present"))
+	-- Resizing one leaves the others alone; the main one resets a Direct3D 9 device.
+	assert(r("select_window", second) and r("present") and r("resize_window", 260, 170))
+	assert(r("get_width") == 260 and r("get_height") == 170)
+	assert(r("clear", 0) and r("fill_rect", 250, 160, 10, 10, 0x123456))
+	near(r("get_pixel", 259, 169), 0x123456, 4, name .. " after resizing")
+	assert(r("select_window", main) and r("resize_window", 300, 200) and r("get_width") == 300, r("get_error"))
+	assert(r("clear", 0x00ff00)) near(r("get_pixel", 299, 199), 0x00ff00, 0, name .. " main window resized")
+	assert(r("select_window", second) and r("get_width") == 260 and r("clear", 0x0000ff))
+	assert(r("draw_texture", checker, 0, 0, 8, 8))
+	near(r("get_pixel", 1, 1), 0xff0000, 4, name .. " texture after the main window's resize")
+	near(r("get_pixel", 259, 169), 0x0000ff, 0, name .. " second window after the main window's resize")
+	assert(r("move_window", 40, 60))
+	local at = r("get_window_position")
+	assert(at[1] == 40 and at[2] == 60, name .. " position " .. at[1] .. "," .. at[2])
+	assert(r("center_window", main) and r("enable_window", false) and r("enable_window", true))
+	-- Events say which window they are from.
+	local sizes = {}
+	event = r("poll_event")
+	while event do
+		if event.type == "resize" then sizes[event.window] = event.width end
+		event = r("poll_event")
+	end
+	assert(sizes[main] == 300 and sizes[second] == 260, name .. " resize events")
+	-- An owned window closes with its owner, and drawing goes back to the main one.
+	assert(not r("destroy_window", main) and not r("select_window", 12345))
+	assert(r("destroy_window", second) and r("get_window") == main and not r("select_window", owned))
+	assert(r("clear", 0x808080) and r("present"))
+	assert(r("create_window", 120, 100, "left open", HIDDEN) > 0)
+
 	-- Resources survive closing the window and are uploaded again.
 	r("close_window")
 	assert(r("is_open") == false and r("clear", 0) == false)

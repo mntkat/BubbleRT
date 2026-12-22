@@ -130,16 +130,21 @@ void SceneTree::queue_delete(Object *p_object) {
 }
 
 void SceneTree::_flush_delete_queue() {
+	std::vector<ObjectID> in_use; // By a handler that runs a frame of its own.
 	while (!delete_queue.empty()) {
 		std::vector<ObjectID> ids;
 		ids.swap(delete_queue);
 		for (size_t i = 0; i < ids.size(); i++) {
 			Object *o = ObjectDB::get_instance(ids[i]);
-			if (o) {
+			Node *n = Object::cast_to<Node>(o);
+			if (n && n->is_in_use()) {
+				in_use.push_back(ids[i]);
+			} else if (o) {
 				memdelete(o);
 			}
 		}
 	}
+	delete_queue.swap(in_use);
 }
 
 bool SceneTree::process(double p_delta) {

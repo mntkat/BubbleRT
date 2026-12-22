@@ -234,7 +234,9 @@ static int no_free(lua_State *L) {
 		return luaL_error(L, "Can't free a RefCounted object: drop its references instead.");
 	}
 	o->object = Variant();
-	memdelete(obj);
+	if (!obj->_free_later()) {
+		memdelete(obj);
+	}
 	return 0;
 }
 

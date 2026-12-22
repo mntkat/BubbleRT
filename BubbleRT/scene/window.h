@@ -1,7 +1,9 @@
-// window.h - Window, the root of a SceneTree: the OS window its controls are in.
+// window.h - Window, an OS window and the controls in it.
 //
-// It opens at the tree's first frame through the Renderer extension, hands input to the
-// controls and draws them. There is one window; popups and tooltips are drawn inside it.
+// The root of a SceneTree is one: it opens at the tree's first frame through the Renderer
+// extension, hands input to the controls and draws them. A Window anywhere below it is another
+// OS window on the same device, open while it is visible; closing the root's closes them all.
+// Popups and tooltips are drawn inside their window.
 #ifndef FZ_WINDOW_H
 #define FZ_WINDOW_H
 
@@ -12,9 +14,15 @@ class Popup;
 class Window : public Node {
 	FZCLASS(Window, Node)
 	String title;
-	Vector2i size;
+	Vector2i size, position;
 	bool resizable, hidden, headless, transparent_bg, auto_accept_quit, opened, we_opened, tooltip_shown, handled;
+	bool visible, transient, exclusive;
+	bool position_set; // Else it opens over the window it is in.
+	bool main; // Opened as the tree's root.
+	bool focused, show_pending;
+	int os_id, owner_id; // The Renderer's.
 	String rendering_backend;
+	std::vector<ObjectID> subwindows; // Of the root: every other window in the tree, parents first.
 	int theme_generation, cursor, button_mask, last_button;
 	ObjectID focus, hovered, captured, last_click;
 	std::vector<ObjectID> popups;
@@ -23,6 +31,19 @@ class Window : public Node {
 	bool mouse_inside;
 
 	bool _open();
+	void _open_subwindow();
+	void _close_os_window();
+	void _sync_subwindow();
+	Window *_get_root_window() const;
+	std::vector<ObjectID> _get_windows() const;
+	bool _is_active() const;
+	void _update_blocked();
+	void _exclusive_changed();
+	void _release_buttons();
+	Variant _render(const char *p_method, const Variant *p_args = NULL, int p_argcount = 0);
+	Variant _render(const char *p_method, const Variant &p_arg) { return _render(p_method, &p_arg, 1); }
+	void _place();
+	void _draw_window();
 	void _frame_begin();
 	void _frame_end();
 	void _resized(int p_width, int p_height);
@@ -48,16 +69,33 @@ public:
 
 	void set_title(const String &p_title);
 	String get_title() const { return title; }
-	// Before the window opens this is the size it will have.
+	// Of the controls' area. Before the window opens this is the size it will have.
 	void set_size(const Vector2i &p_size);
 	Vector2i get_size() const { return size; }
+	// Of the top-left corner of the controls' area, on the screen.
+	void set_position(const Vector2i &p_position);
+	Vector2i get_position() const;
+	void set_visible(bool p_visible);
+	bool is_visible() const { return visible; }
+	void show() { set_visible(true); }
+	void hide() { set_visible(false); }
+	// Shows it in the middle of the window it is in, with a new size if one is given.
+	void popup_centered(const Vector2i &p_size);
+	void grab_focus();
+	bool has_focus() const { return focused; }
+	Window *get_parent_window() const;
+	// These count when the window opens.
 	UI_FIELD_BOOL(resizable, )
+	UI_FIELD_BOOL(transient, ) // Stays above the window it is in, and is only open while that is.
+	UI_FIELD_BOOL(exclusive, _exclusive_changed()) // Transient, and the window it is in gets no input.
+	bool is_blocked() const; // By an exclusive window.
 	UI_FIELD_BOOL(hidden, ) // Open, but not shown: for tests and screenshots.
 	UI_FIELD_BOOL(headless, ) // Never opened; layout and push_input() work.
 	UI_FIELD_BOOL(transparent_bg, ) // Not cleared; draw in the draw_background signal.
 	UI_FIELD_BOOL(auto_accept_quit, )
 	UI_FIELD(String, rendering_backend, )
 	bool is_open() const { return opened; }
+	// Hides a window; the root's opens again at the next frame.
 	void close();
 	void wait_events(int p_msec);
 

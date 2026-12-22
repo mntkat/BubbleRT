@@ -763,8 +763,16 @@ class Window extends Node {
 	set title(value : String) { set("title", value); }
 	get size() : Vector2i { return get("size"); }
 	set size(value : Vector2i) { set("size", value); }
+	get position() : Vector2i { return get("position"); }
+	set position(value : Vector2i) { set("position", value); }
+	get visible() : Bool { return get("visible"); }
+	set visible(value : Bool) { set("visible", value); }
 	get resizable() : Bool { return get("resizable"); }
 	set resizable(value : Bool) { set("resizable", value); }
+	get transient() : Bool { return get("transient"); }
+	set transient(value : Bool) { set("transient", value); }
+	get exclusive() : Bool { return get("exclusive"); }
+	set exclusive(value : Bool) { set("exclusive", value); }
 	get hidden() : Bool { return get("hidden"); }
 	set hidden(value : Bool) { set("hidden", value); }
 	get headless() : Bool { return get("headless"); }
@@ -777,6 +785,17 @@ class Window extends Node {
 	set renderingBackend(value : String) { set("rendering_backend", value); }
 	func isOpen() : Bool { return call("is_open"); }
 	func close() : Void { call("close"); }
+	func show() : Void { call("show"); }
+	func hide() : Void { call("hide"); }
+	func popupCentered(?size : Vector2i) : Void {
+		var args : Array<Any> = [];
+		if (size != null) args.append(size);
+		call("popup_centered", args);
+	}
+	func grabFocus() : Void { call("grab_focus"); }
+	func hasFocus() : Bool { return call("has_focus"); }
+	func isBlocked() : Bool { return call("is_blocked"); }
+	func getParentWindow() : Window { return UI.wrap(call("get_parent_window")); }
 	func waitEvents(msec : Int) : Void { call("wait_events", [msec]); }
 	func pushInput(event : InputEvent) : Void { call("push_input", [event]); }
 	func setInputAsHandled() : Void { call("set_input_as_handled"); }
@@ -790,6 +809,8 @@ class Window extends Node {
 	func onCloseRequested(target : Any) : Void { connect("close_requested", target); }
 	// size_changed()
 	func onSizeChanged(target : Any) : Void { connect("size_changed", target); }
+	// visibility_changed()
+	func onVisibilityChanged(target : Any) : Void { connect("visibility_changed", target); }
 	// focus_entered()
 	func onFocusEntered(target : Any) : Void { connect("focus_entered", target); }
 	// focus_exited()

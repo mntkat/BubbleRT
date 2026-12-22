@@ -43,11 +43,21 @@ typedef const char *(WINAPI *PFNGETEXTENSIONSSTRINGEXT)(void);
 
 /* ------------------------------------------------------------------ shared WGL setup */
 
+/* A window besides the main one. All windows share one context. */
+typedef struct {
+	HWND window;
+	HDC dc; /* or, through EGL, */
+	void *surface;
+	int width, height;
+} GlTarget;
+
 typedef struct {
 	HWND window;
 	HDC dc;
 	HGLRC context;
 	int width, height;
+	int vsync;
+	GlTarget *target; /* the selected window, or NULL for the main one, which the rest is about */
 } Wgl;
 
 static int wgl_pixel_format(HDC dc, char *error) {
@@ -102,9 +112,57 @@ static int wgl_open(Wgl *w, HWND window, int width, int height, char *error) {
 	return 1;
 }
 
+static HDC wgl_dc(const Wgl *w) {
+	return w->target ? w->target->dc : w->dc;
+}
+
+static int wgl_height(const Wgl *w) {
+	return w->target ? w->target->height : w->height;
+}
+
+static void wgl_resized(Wgl *w, int width, int height) {
+	if (w->target) {
+		w->target->width = width;
+		w->target->height = height;
+	} else {
+		w->width = width;
+		w->height = height;
+	}
+}
+
 static void wgl_vsync(int vsync) {
 	PFNSWAPINTERVAL swap_interval = (PFNSWAPINTERVAL)wglGetProcAddress("wglSwapIntervalEXT");
 	if (swap_interval) swap_interval(vsync ? 1 : 0);
+}
+
+/* A context can draw in any window with the pixel format it was made for. */
+static GlTarget *wgl_target_create(Wgl *w, HWND window, int width, int height, char *error) {
+	PIXELFORMATDESCRIPTOR pfd;
+	int format = GetPixelFormat(w->dc);
+	GlTarget *t = (GlTarget *)calloc(1, sizeof(GlTarget));
+	if (!t) return NULL;
+	t->window = window;
+	t->width = width;
+	t->height = height;
+	t->dc = GetDC(window);
+	if (!t->dc || !DescribePixelFormat(t->dc, format, sizeof(pfd), &pfd) || !SetPixelFormat(t->dc, format, &pfd) ||
+			!wglMakeCurrent(t->dc, w->context)) {
+		rd_set_error(error, "OpenGL cannot draw in another window (error %lu)", GetLastError());
+		wglMakeCurrent(wgl_dc(w), w->context);
+		if (t->dc) ReleaseDC(window, t->dc);
+		free(t);
+		return NULL;
+	}
+	wgl_vsync(0);
+	wglMakeCurrent(w->dc, w->context);
+	wgl_vsync(w->vsync); /* for drivers that keep it for the context */
+	wglMakeCurrent(wgl_dc(w), w->context);
+	return t;
+}
+
+static void wgl_target_destroy(GlTarget *t) {
+	if (t->dc) ReleaseDC(t->window, t->dc);
+	free(t);
 }
 
 static int wgl_has_extension(HDC dc, const char *name) {
@@ -201,6 +259,7 @@ typedef struct {
 static int gl11_open(HWND window, int width, int height, int vsync, RdInfo *info, char *error) {
 	GLint max_texture = 0;
 	if (!wgl_open(&g11, window, width, height, error)) return 0;
+	g11.vsync = vsync;
 	wgl_vsync(vsync);
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
 	fill_info(info, glGetString(GL_VENDOR), glGetString(GL_RENDERER), glGetString(GL_VERSION), max_texture, 0);
@@ -223,8 +282,7 @@ static void gl11_close(void) {
 }
 
 static int gl11_resize(int width, int height) {
-	g11.width = width;
-	g11.height = height;
+	wgl_resized(&g11, width, height);
 	glViewport(0, 0, width, height);
 	return 1;
 }
@@ -400,7 +458,7 @@ static int gl11_read_pixels(int x, int y, int w, int h, unsigned char *rgb) {
 	if (!rgba) return 0;
 	glReadBuffer(GL_BACK);
 	while (glGetError() != GL_NO_ERROR) {}
-	glReadPixels(x, g11.height - y - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+	glReadPixels(x, wgl_height(&g11) - y - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
 	ok = glGetError() == GL_NO_ERROR;
 	if (ok) flip_rgba(rgba, w, h, rgb);
 	free(rgba);
@@ -408,12 +466,28 @@ static int gl11_read_pixels(int x, int y, int w, int h, unsigned char *rgb) {
 }
 
 static int gl11_present(void) {
-	return SwapBuffers(g11.dc) != 0;
+	return SwapBuffers(wgl_dc(&g11)) != 0;
+}
+
+static RdHandle gl11_window_create(HWND window, int width, int height, char *error) {
+	return wgl_target_create(&g11, window, width, height, error);
+}
+
+static void gl_window_destroy(RdHandle target) {
+	wgl_target_destroy((GlTarget *)target);
+}
+
+static int gl11_window_select(RdHandle target) {
+	g11.target = (GlTarget *)target;
+	if (!wglMakeCurrent(wgl_dc(&g11), g11.context)) return 0;
+	glViewport(0, 0, g11.target ? g11.target->width : g11.width, wgl_height(&g11));
+	return 1;
 }
 
 const RdBackend rd_gl11_backend = {
 	"gl11", gl11_open, gl11_close, gl11_resize, gl_clear_common, gl11_texture_create, gl11_texture_destroy,
-	gl11_mesh_create, gl11_mesh_destroy, gl11_draw, gl11_read_pixels, gl11_present
+	gl11_mesh_create, gl11_mesh_destroy, gl11_draw, gl11_read_pixels, gl11_present,
+	gl11_window_create, gl_window_destroy, gl11_window_select
 };
 
 /* ================================================================== OpenGL 2.0 and ES 2.0 */
@@ -522,14 +596,14 @@ typedef struct {
 	EGLDisplay display;
 	EGLSurface surface;
 	EGLContext context;
+	EGLConfig config;
 } Egl;
 
 static GlFuncs G;
-static Wgl gw; /* the WGL context (gl20, or gles2 through WGL) */
+static Wgl gw; /* the WGL context (gl20, or gles2 through WGL), and the windows' sizes with EGL too */
 static Egl ge; /* the EGL context (gles2 through ANGLE) */
 static int using_egl, es;
 static HMODULE gl_module; /* where GL 1.1 entry points come from */
-static int prog_width, prog_height;
 
 static GLuint program;
 static GLint u_mvp, u_normal, u_tint, u_lighting, u_light_dir, u_light_color, u_ambient, u_textured, u_texture;
@@ -746,6 +820,7 @@ static int egl_open(HWND window, int vsync, char *error) {
 		rd_set_error(error, "Cannot create an OpenGL ES 2.0 context (0x%x)", ge.GetError());
 		goto fail;
 	}
+	ge.config = config;
 	ge.SwapInterval(ge.display, vsync ? 1 : 0);
 	gl_module = ge.gles_dll;
 	return 1;
@@ -792,6 +867,7 @@ static void prog_close(void) {
 	if (using_egl) egl_close();
 	else wgl_close(&gw);
 	memset(&G, 0, sizeof(G));
+	memset(&gw, 0, sizeof(gw));
 	using_egl = 0;
 }
 
@@ -812,8 +888,8 @@ static int prog_finish_open(int width, int height, RdInfo *info, char *error) {
 	G.GetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
 	/* ES 2.0 can only repeat power-of-two textures, so the core resizes them. */
 	fill_info(info, G.GetString(GL_VENDOR), G.GetString(GL_RENDERER), (const GLubyte *)version, max_texture, !es);
-	prog_width = width;
-	prog_height = height;
+	gw.width = width;
+	gw.height = height;
 	G.Viewport(0, 0, width, height);
 	G.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	G.PixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -832,6 +908,7 @@ static int gl20_open(HWND window, int width, int height, int vsync, RdInfo *info
 	using_egl = 0;
 	gl_module = GetModuleHandleA("opengl32.dll");
 	if (!wgl_open(&gw, window, width, height, error)) return 0;
+	gw.vsync = vsync;
 	wgl_vsync(vsync);
 	if (!prog_finish_open(width, height, info, error)) {
 		prog_close();
@@ -856,6 +933,7 @@ static int gles2_open(HWND window, int width, int height, int vsync, RdInfo *inf
 			}
 			return 0;
 		}
+		gw.vsync = vsync;
 		wgl_vsync(vsync);
 	}
 	if (!prog_finish_open(width, height, info, error)) {
@@ -870,8 +948,7 @@ static int gles2_open(HWND window, int width, int height, int vsync, RdInfo *inf
 }
 
 static int prog_resize(int width, int height) {
-	prog_width = width;
-	prog_height = height;
+	wgl_resized(&gw, width, height);
 	G.Viewport(0, 0, width, height);
 	return 1;
 }
@@ -1027,24 +1104,65 @@ static int prog_read_pixels(int x, int y, int w, int h, unsigned char *rgb) {
 	int ok;
 	if (!rgba) return 0;
 	while (G.GetError() != GL_NO_ERROR) {}
-	G.ReadPixels(x, prog_height - y - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+	G.ReadPixels(x, wgl_height(&gw) - y - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
 	ok = G.GetError() == GL_NO_ERROR;
 	if (ok) flip_rgba(rgba, w, h, rgb);
 	free(rgba);
 	return ok;
 }
 
+static EGLSurface egl_surface(void) {
+	return gw.target ? (EGLSurface)gw.target->surface : ge.surface;
+}
+
 static int prog_present(void) {
-	if (using_egl) return ge.SwapBuffers(ge.display, ge.surface) != 0;
-	return SwapBuffers(gw.dc) != 0;
+	if (using_egl) return ge.SwapBuffers(ge.display, egl_surface()) != 0;
+	return SwapBuffers(wgl_dc(&gw)) != 0;
+}
+
+static RdHandle prog_window_create(HWND window, int width, int height, char *error) {
+	GlTarget *t;
+	if (!using_egl) return wgl_target_create(&gw, window, width, height, error);
+	t = (GlTarget *)calloc(1, sizeof(GlTarget));
+	if (!t) return NULL;
+	t->window = window;
+	t->width = width;
+	t->height = height;
+	t->surface = ge.CreateWindowSurface(ge.display, ge.config, window, NULL);
+	if (!t->surface) {
+		rd_set_error(error, "eglCreateWindowSurface failed (0x%x)", ge.GetError());
+		free(t);
+		return NULL;
+	}
+	if (ge.MakeCurrent(ge.display, t->surface, t->surface, ge.context)) ge.SwapInterval(ge.display, 0);
+	ge.MakeCurrent(ge.display, egl_surface(), egl_surface(), ge.context);
+	return t;
+}
+
+static void prog_window_destroy(RdHandle handle) {
+	GlTarget *t = (GlTarget *)handle;
+	if (t->surface) ge.DestroySurface(ge.display, t->surface);
+	wgl_target_destroy(t);
+}
+
+static int prog_window_select(RdHandle handle) {
+	gw.target = (GlTarget *)handle;
+	if (using_egl ? !ge.MakeCurrent(ge.display, egl_surface(), egl_surface(), ge.context)
+			: !wglMakeCurrent(wgl_dc(&gw), gw.context)) {
+		return 0;
+	}
+	G.Viewport(0, 0, gw.target ? gw.target->width : gw.width, wgl_height(&gw));
+	return 1;
 }
 
 const RdBackend rd_gl20_backend = {
 	"gl20", gl20_open, prog_close, prog_resize, prog_clear, prog_texture_create, prog_texture_destroy,
-	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixels, prog_present
+	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixels, prog_present,
+	prog_window_create, prog_window_destroy, prog_window_select
 };
 
 const RdBackend rd_gles2_backend = {
 	"gles2", gles2_open, prog_close, prog_resize, prog_clear, prog_texture_create, prog_texture_destroy,
-	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixels, prog_present
+	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixels, prog_present,
+	prog_window_create, prog_window_destroy, prog_window_select
 };

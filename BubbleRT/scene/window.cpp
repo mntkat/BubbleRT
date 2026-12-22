@@ -2,6 +2,7 @@
 
 #include "../core/scene_tree.h"
 
+#include <algorithm>
 #include <math.h>
 
 #define WIN32_LEAN_AND_MEAN
@@ -13,11 +14,78 @@ static const double TOOLTIP_MSEC = 500;
 Window::Window() :
 		title("BubbleRT"), size(1024, 640), resizable(true), hidden(false), headless(false), transparent_bg(false),
 		auto_accept_quit(true), opened(false), we_opened(false), tooltip_shown(false), handled(false),
+		visible(true), transient(false), exclusive(false), position_set(false), main(false), focused(false),
+		show_pending(false), os_id(0), owner_id(0),
 		rendering_backend("auto"), theme_generation(-1), cursor(0), button_mask(0), last_button(0), mouse(-1, -1),
 		hover_since(0), last_click_time(0), mouse_inside(false) {}
 
 Window::~Window() {
-	close();
+	_close_os_window();
+}
+
+// The windows of a tree
+
+Window *Window::_get_root_window() const {
+	return get_tree() ? Object::cast_to<Window>(get_tree()->get_root()) : NULL;
+}
+
+Window *Window::get_parent_window() const {
+	for (Node *n = get_parent(); n; n = n->get_parent()) {
+		if (Window *window = Object::cast_to<Window>(n)) {
+			return window;
+		}
+	}
+	return NULL;
+}
+
+// The root's: itself and the others. IDs, as handlers may free some.
+std::vector<ObjectID> Window::_get_windows() const {
+	std::vector<ObjectID> out(1, get_instance_id());
+	out.insert(out.end(), subwindows.begin(), subwindows.end());
+	return out;
+}
+
+// On the screen, or as if it were in a headless tree.
+bool Window::_is_active() const {
+	Window *root = _get_root_window();
+	return opened || (root && root->headless && visible);
+}
+
+bool Window::is_blocked() const {
+	Window *root = _get_root_window();
+	for (size_t i = 0; root && i < root->subwindows.size(); i++) {
+		Window *w = ObjectDB::get_instance<Window>(root->subwindows[i]);
+		if (w && w->exclusive && w->get_parent_window() == this && w->_is_active()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void Window::_update_blocked() {
+	_render("enable_window", !is_blocked());
+}
+
+void Window::_exclusive_changed() {
+	if (opened && get_parent_window()) {
+		get_parent_window()->_update_blocked();
+	}
+}
+
+// Calls a Renderer method about this window.
+Variant Window::_render(const char *p_method, const Variant *p_args, int p_argcount) {
+	if (!opened || !Render::is_available()) {
+		return Variant();
+	}
+	int selected = Render::call("get_window").as_int32();
+	if (selected != os_id && !Render::call("select_window", os_id).as_bool()) {
+		return Variant();
+	}
+	Variant out = Render::call(p_method, p_args, p_argcount);
+	if (selected != os_id) {
+		Render::call("select_window", selected);
+	}
+	return out;
 }
 
 // The OS window
@@ -29,40 +97,178 @@ bool Window::_open() {
 	}
 	if (Render::call("is_open").as_bool()) {
 		// The app's own window: the UI is drawn in it.
-		opened = true;
+		opened = main = true;
+		os_id = Render::call("get_window").as_int32();
 		_resized(Render::call("get_width").as_int32(), Render::call("get_height").as_int32());
 		return true;
 	}
-	Variant args[5] = { size.x, size.y, title, rendering_backend, (hidden ? 1 : 2) | (resizable ? 4 : 0) };
+	Variant args[5] = { size.x, size.y, title, rendering_backend, 1 | (hidden ? 0 : 2) | (resizable ? 4 : 0) };
 	if (!Render::call("open_window", args, 5).as_bool()) {
 		ERR_PRINT("Cannot open the window: " + Render::get_error());
 		return false;
 	}
-	opened = we_opened = true;
+	opened = we_opened = main = true;
+	os_id = Render::call("get_window").as_int32();
+	show_pending = visible && !hidden; // Once there is something to see.
+	if (position_set) {
+		_place();
+	}
 	return true;
 }
 
-void Window::close() {
-	if (opened) {
-		opened = false;
-		if (we_opened && Render::is_available()) {
+void Window::_place() {
+	if (position_set) {
+		Variant args[2] = { position.x, position.y };
+		_render("move_window", args, 2);
+	} else {
+		Window *parent = get_parent_window();
+		_render("center_window", parent && parent->opened ? parent->os_id : 0);
+	}
+}
+
+void Window::_open_subwindow() {
+	Window *parent = get_parent_window(), *root = _get_root_window();
+	owner_id = transient || exclusive ? parent->os_id : 0;
+	Variant args[5] = { size.x, size.y, title, 1 | (resizable ? 4 : 0), owner_id };
+	int id = Render::call("create_window", args, 5).as_int32();
+	if (!id) {
+		ERR_PRINT("Cannot open the window: " + Render::get_error());
+		set_visible(false);
+		return;
+	}
+	opened = true;
+	os_id = id;
+	cursor = -1;
+	show_pending = !hidden && !root->hidden;
+	_place();
+	_exclusive_changed();
+	Canvas::queue_redraw();
+	_resized(_render("get_width").as_int32(), _render("get_height").as_int32());
+}
+
+void Window::_close_os_window() {
+	if (!opened) {
+		return;
+	}
+	// Those it owns would go with it.
+	Window *root = _get_root_window();
+	std::vector<ObjectID> others = root ? root->subwindows : std::vector<ObjectID>();
+	for (size_t i = 0; i < others.size(); i++) {
+		Window *w = ObjectDB::get_instance<Window>(others[i]);
+		if (w && w != this && (main || w->owner_id == os_id)) {
+			w->_close_os_window();
+		}
+	}
+	if (!main) {
+		position = get_position(); // Where it opens again.
+		position_set = true;
+	}
+	opened = focused = show_pending = mouse_inside = false;
+	button_mask = 0;
+	captured = ObjectID();
+	if (Render::is_available()) {
+		// The window it blocked first, or another program's would come to the front.
+		if (!main && get_parent_window()) {
+			get_parent_window()->_update_blocked();
+		}
+		if (!main) {
+			Render::call("destroy_window", os_id);
+		} else if (we_opened) {
 			Render::call("close_window");
 		}
-		we_opened = false;
 	}
+	we_opened = main = false;
+	os_id = owner_id = 0;
+}
+
+// Opens or closes the OS window as its visibility and place in the tree ask.
+void Window::_sync_subwindow() {
+	Window *root = _get_root_window(), *parent = get_parent_window();
+	bool wanted = visible && root && root->opened && parent && (parent->opened || !(transient || exclusive));
+	if (wanted && !opened) {
+		_open_subwindow();
+	} else if (!wanted) {
+		_close_os_window();
+	}
+}
+
+void Window::close() {
+	if (_get_root_window() == this || !is_inside_tree()) {
+		_close_os_window();
+	} else {
+		set_visible(false);
+	}
+}
+
+void Window::set_visible(bool p_visible) {
+	if (visible == p_visible) {
+		return;
+	}
+	visible = p_visible;
+	NodeLock lock(this);
+	if (main) {
+		show_pending = false;
+		if (we_opened && !hidden) {
+			_render("show_window", visible);
+		}
+	} else if (!visible) {
+		_close_os_window(); // It opens at the end of a frame.
+	}
+	if (!visible) {
+		_set_hovered(NULL);
+	}
+	emit_signal("visibility_changed");
+}
+
+void Window::popup_centered(const Vector2i &p_size) {
+	ERR_FAIL_COND_MSG(!is_inside_tree(), "The window must be inside the tree.");
+	if (p_size.x > 0 && p_size.y > 0) {
+		set_size(p_size);
+	}
+	position_set = false;
+	if (opened) {
+		_place();
+		grab_focus();
+	}
+	set_visible(true);
+}
+
+void Window::grab_focus() {
+	if (opened && visible && !hidden && !_get_root_window()->hidden && !show_pending) {
+		_render("show_window", true);
+	}
+}
+
+void Window::set_position(const Vector2i &p_position) {
+	position = p_position;
+	position_set = true;
+	if (opened) {
+		_place();
+	}
+}
+
+Vector2i Window::get_position() const {
+	Array at = const_cast<Window *>(this)->_render("get_window_position").as_array();
+	return at.size() == 2 ? Vector2i(at.get(0).as_int32(), at.get(1).as_int32()) : position;
 }
 
 void Window::set_title(const String &p_title) {
 	title = p_title;
 	if (opened) {
-		Render::call("set_title", title);
+		_render("set_title", title);
 	}
 }
 
 void Window::set_size(const Vector2i &p_size) {
 	ERR_FAIL_COND_MSG(p_size.x <= 0 || p_size.y <= 0, "The size must be positive.");
-	ERR_FAIL_COND_MSG(opened, "An open window is resized by the user.");
-	_resized(p_size.x, p_size.y);
+	if (opened) {
+		Variant args[2] = { p_size.x, p_size.y };
+		_render("resize_window", args, 2);
+		// Windows limits it.
+		_resized(_render("get_width").as_int32(), _render("get_height").as_int32());
+	} else {
+		_resized(p_size.x, p_size.y);
+	}
 }
 
 void Window::_resized(int p_width, int p_height) {
@@ -77,6 +283,9 @@ void Window::_resized(int p_width, int p_height) {
 		stack.pop_back();
 		for (int i = 0; i < n->get_child_count(true); i++) {
 			Node *child = n->get_child(i, true);
+			if (Object::cast_to<Window>(child)) {
+				continue;
+			}
 			Control *c = Object::cast_to<Control>(child);
 			if (c && (!c->get_parent_control() || c->is_top_level())) {
 				c->_size_changed();
@@ -96,10 +305,19 @@ void Window::wait_events(int p_msec) {
 }
 
 void Window::_notification(int p_what) {
+	Window *root = _get_root_window();
 	if (p_what == NOTIFICATION_FRAME_BEGIN) {
+		NodeLock lock(this);
 		_frame_begin();
 	} else if (p_what == NOTIFICATION_FRAME_END) {
+		NodeLock lock(this);
 		_frame_end();
+	} else if (p_what == NOTIFICATION_ENTER_TREE && root && root != this) {
+		root->subwindows.push_back(get_instance_id());
+	} else if (p_what == NOTIFICATION_EXIT_TREE && root && root != this) {
+		_close_os_window();
+		root->subwindows.erase(std::remove(root->subwindows.begin(), root->subwindows.end(), get_instance_id()),
+				root->subwindows.end());
 	}
 }
 
@@ -137,7 +355,12 @@ static float number(const Dictionary &p_event, const char *p_key) {
 void Window::_handle_event(const Dictionary &p_event) {
 	String type = p_event.get("type").as_string();
 	int mod = p_event.get("mod").as_int32();
-	if (type == "quit") {
+	if (type == "window_close") {
+		emit_signal("close_requested");
+		if (auto_accept_quit) {
+			set_visible(false);
+		}
+	} else if (type == "quit") {
 		emit_signal("close_requested");
 		if (auto_accept_quit && get_tree()) {
 			get_tree()->quit();
@@ -147,8 +370,19 @@ void Window::_handle_event(const Dictionary &p_event) {
 	} else if (type == "expose") {
 		Canvas::queue_redraw();
 	} else if (type == "focus_gained") {
+		focused = true;
 		emit_signal("focus_entered");
 	} else if (type == "focus_lost") {
+		focused = false;
+		_release_buttons();
+		// As menus do when another window is clicked.
+		while (!popups.empty()) {
+			Popup *popup = ObjectDB::get_instance<Popup>(popups.back());
+			popups.pop_back();
+			if (popup) {
+				popup->hide();
+			}
+		}
 		emit_signal("focus_exited");
 	} else if (type == "mouse_leave") {
 		mouse_inside = false;
@@ -204,18 +438,37 @@ void Window::_frame_begin() {
 			return;
 		}
 	}
-	// A handler may free the window's tree or close it.
-	ObjectID self = get_instance_id();
 	for (int i = 0; opened && i < 1000; i++) {
 		Variant e = Render::call("poll_event");
 		if (e.get_type() != Variant::DICTIONARY || e.as_dictionary().is_empty()) {
 			break;
 		}
-		_handle_event(e.as_dictionary());
-		if (!ObjectDB::get_instance(self)) {
-			return;
+		Dictionary event = e.as_dictionary();
+		int id = event.get("window").as_int32();
+		std::vector<ObjectID> windows = _get_windows();
+		for (size_t w = 0; w < windows.size(); w++) {
+			Window *window = ObjectDB::get_instance<Window>(windows[w]);
+			if (window && window->opened && window->os_id == id) {
+				NodeLock lock(window);
+				window->_handle_event(event);
+				break;
+			}
 		}
 	}
+}
+
+// The window does not hear of buttons let go of in another one.
+void Window::_release_buttons() {
+	for (int index = 1; button_mask && index <= 16; index++) {
+		if (button_mask & 1 << (index - 1)) {
+			Ref<InputEventMouseButton> e = memnew(InputEventMouseButton);
+			e->set_position(Vector2(-1, -1));
+			e->set_button_index(index);
+			push_input(e);
+		}
+	}
+	mouse_inside = false;
+	_set_hovered(NULL);
 }
 
 Control *Window::_find_in(Node *p_node, const Vector2 &p_point, const Vector2 &p_origin, bool p_as_popup) const {
@@ -230,6 +483,9 @@ Control *Window::_find_in(Node *p_node, const Vector2 &p_point, const Vector2 &p
 		return NULL;
 	}
 	for (int i = p_node->get_child_count(true) - 1; i >= 0; i--) {
+		if (Object::cast_to<Window>(p_node->get_child(i, true))) {
+			continue;
+		}
 		Control *found = _find_in(p_node->get_child(i, true), p_point, origin, false);
 		if (found) {
 			return found;
@@ -283,7 +539,7 @@ void Window::_update_hover() {
 	if (wanted != cursor) {
 		cursor = wanted;
 		if (opened) {
-			Render::call("set_cursor", cursor);
+			_render("set_cursor", cursor);
 		}
 	}
 }
@@ -309,7 +565,7 @@ void Window::_send_mouse(Control *p_control, const Ref<InputEventMouse> &p_event
 	bool wheel = button && button->get_button_index() >= MOUSE_BUTTON_WHEEL_UP;
 	// The parents it goes on to, in case a handler changes them.
 	std::vector<ObjectID> chain;
-	for (Node *n = p_control; n; n = n->get_parent()) {
+	for (Node *n = p_control; n && n != this; n = n->get_parent()) {
 		Control *c = Object::cast_to<Control>(n);
 		if (!c) {
 			continue;
@@ -332,7 +588,15 @@ void Window::_send_mouse(Control *p_control, const Ref<InputEventMouse> &p_event
 
 void Window::push_input(const Ref<InputEvent> &p_event) {
 	ERR_FAIL_COND(p_event.is_null());
+	NodeLock lock(this);
 	handled = false;
+	if (is_blocked()) {
+		// A button that was down when the other window opened is still let go of.
+		const InputEventMouseButton *b = Object::cast_to<InputEventMouseButton>(p_event.ptr());
+		if (!b || b->is_pressed() || !button_mask) {
+			return;
+		}
+	}
 	Ref<InputEventKey> key = p_event;
 	if (key.is_valid()) {
 		_key_input(key);
@@ -454,7 +718,7 @@ void Window::_key_input(const Ref<InputEventKey> &p_event) {
 	if (popup && (!start || !popup->is_ancestor_of(start))) {
 		start = popup;
 	}
-	for (Node *n = start; n; n = n->get_parent()) {
+	for (Node *n = start; n && n != this; n = n->get_parent()) {
 		Control *c = Object::cast_to<Control>(n);
 		if (c) {
 			chain.push_back(c->get_instance_id());
@@ -523,7 +787,7 @@ void Window::_collect_focusable(Node *p_node, std::vector<Control *> &r_list) co
 	}
 	CanvasItem *item = Object::cast_to<CanvasItem>(p_node);
 	bool popup = !popups.empty() && popups.back() == p_node->get_instance_id();
-	if (item && (!item->visible || (item->top_level && !popup))) {
+	if ((item && (!item->visible || (item->top_level && !popup))) || (p_node != this && Object::cast_to<Window>(p_node))) {
 		return;
 	}
 	Control *control = Object::cast_to<Control>(p_node);
@@ -617,7 +881,9 @@ void Window::_theme_changed(Node *p_node) {
 		control->notification(Control::NOTIFICATION_THEME_CHANGED);
 	}
 	for (int i = 0; i < p_node->get_child_count(true); i++) {
-		_theme_changed(p_node->get_child(i, true));
+		if (!Object::cast_to<Window>(p_node->get_child(i, true))) { // It does its own.
+			_theme_changed(p_node->get_child(i, true));
+		}
 	}
 }
 
@@ -631,7 +897,7 @@ void Window::update_layout() {
 
 void Window::_draw_node(Node *p_node, bool p_as_popup) {
 	CanvasItem *item = Object::cast_to<CanvasItem>(p_node);
-	if (item && (!item->visible || (item->top_level && !p_as_popup))) {
+	if ((item && (!item->visible || (item->top_level && !p_as_popup))) || (p_node != this && Object::cast_to<Window>(p_node))) {
 		return;
 	}
 	CanvasState saved = Canvas::get_state();
@@ -704,22 +970,64 @@ void Window::_draw_tooltip() {
 	}
 }
 
+// The root's: every window's.
 void Window::_frame_end() {
-	update_layout();
+	std::vector<ObjectID> windows = _get_windows();
+	for (int step = 0; step < 3; step++) {
+		for (size_t i = 0; i < windows.size(); i++) {
+			Window *w = ObjectDB::get_instance<Window>(windows[i]);
+			if (!w || !w->is_inside_tree()) {
+				continue;
+			}
+			NodeLock lock(w);
+			if (step == 0 && w != this) {
+				w->_sync_subwindow();
+			} else if (step == 1) {
+				w->update_layout();
+			} else if (step == 2 && w->opened) {
+				w->_update_hover();
+			}
+		}
+	}
 	if (!opened) {
 		return;
 	}
-	_update_hover();
-	if (!Canvas::take_dirty() && !transparent_bg) {
-		return;
+	bool dirty = Canvas::take_dirty();
+	for (size_t i = 0; i < windows.size(); i++) {
+		Window *w = ObjectDB::get_instance<Window>(windows[i]);
+		if (!w || !w->opened) {
+			continue;
+		}
+		NodeLock lock(w);
+		if ((dirty || w->transparent_bg) && Render::call("select_window", w->os_id).as_bool()) {
+			w->_draw_window();
+		}
+		if (w->show_pending && w->opened) {
+			w->show_pending = false;
+			w->_render("show_window", true);
+		}
 	}
+	// The app's own drawing is in the main window.
+	if (opened) {
+		Render::call("select_window", os_id);
+	}
+}
+
+void Window::_draw_window() {
 	Vector2 extent(size);
 	if (transparent_bg) {
 		emit_signal("draw_background");
 	} else {
 		Ref<Theme> theme = ThemeDB::get_default_theme();
 		static StringName name("background_color"), type("Window");
-		// The theme of a lone root control decides, so a themed widget is on a fitting color.
+		// What the window is in, then a control that fills it, so a themed widget is on a fitting color.
+		for (Node *n = get_parent(); n; n = n->get_parent()) {
+			Control *c = Object::cast_to<Control>(n);
+			if (c && c->theme.is_valid()) {
+				theme = c->theme;
+				break;
+			}
+		}
 		for (int i = 0; i < get_child_count(); i++) {
 			Control *c = Object::cast_to<Control>(get_child(i));
 			if (c && c->theme.is_valid()) {
@@ -750,7 +1058,11 @@ void Window::_frame_end() {
 void Window::_bind_methods() {
 	UI_BIND(Window, Variant::STRING, title);
 	UI_BIND(Window, Variant::VECTOR2I, size);
+	UI_BIND(Window, Variant::VECTOR2I, position);
+	UI_BIND_BOOL(Window, visible);
 	UI_BIND_BOOL(Window, resizable);
+	UI_BIND_BOOL(Window, transient);
+	UI_BIND_BOOL(Window, exclusive);
 	UI_BIND_BOOL(Window, hidden);
 	UI_BIND_BOOL(Window, headless);
 	UI_BIND_BOOL(Window, transparent_bg);
@@ -758,6 +1070,13 @@ void Window::_bind_methods() {
 	UI_BIND(Window, Variant::STRING, rendering_backend);
 	ClassDB::bind_method(D_METHOD("is_open"), &Window::is_open);
 	ClassDB::bind_method(D_METHOD("close"), &Window::close);
+	ClassDB::bind_method(D_METHOD("show"), &Window::show);
+	ClassDB::bind_method(D_METHOD("hide"), &Window::hide);
+	ClassDB::bind_method(D_METHOD("popup_centered", "size"), &Window::popup_centered, Vector2i());
+	ClassDB::bind_method(D_METHOD("grab_focus"), &Window::grab_focus);
+	ClassDB::bind_method(D_METHOD("has_focus"), &Window::has_focus);
+	ClassDB::bind_method(D_METHOD("is_blocked"), &Window::is_blocked);
+	ClassDB::bind_method(D_METHOD("get_parent_window"), &Window::get_parent_window);
 	ClassDB::bind_method(D_METHOD("wait_events", "msec"), &Window::wait_events);
 	ClassDB::bind_method(D_METHOD("push_input", "event"), &Window::push_input);
 	ClassDB::bind_method(D_METHOD("set_input_as_handled"), &Window::set_input_as_handled);
@@ -769,6 +1088,7 @@ void Window::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mouse_position"), &Window::get_mouse_position);
 	ADD_SIGNAL(MethodInfo("close_requested"));
 	ADD_SIGNAL(MethodInfo("size_changed"));
+	ADD_SIGNAL(MethodInfo("visibility_changed"));
 	ADD_SIGNAL(MethodInfo("focus_entered"));
 	ADD_SIGNAL(MethodInfo("focus_exited"));
 	ADD_SIGNAL(MethodInfo("draw_background"));

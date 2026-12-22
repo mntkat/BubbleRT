@@ -449,7 +449,9 @@ struct NativeExtensionInterface {
 	static FZClassInstancePtr object_get_extension_instance(FZObjectPtr p_self) { return O(p_self)->get_extension_instance(); }
 	static void object_destroy(FZObjectPtr p_self) {
 		ERR_FAIL_COND_MSG(O(p_self)->is_ref_counted(), "object_destroy: a RefCounted object is freed by its references.");
-		memdelete(O(p_self));
+		if (!O(p_self)->_free_later()) {
+			memdelete(O(p_self));
+		}
 	}
 	static void ref_reference(FZObjectPtr p_self) {
 		RefCounted *rc = Object::cast_to<RefCounted>(O(p_self));

@@ -48,7 +48,7 @@ public:
 	UI_FIELD(Color, self_modulate, queue_redraw())
 	UI_FIELD_BOOL(top_level, queue_redraw())
 	void queue_redraw() { Canvas::queue_redraw(); }
-	Window *get_window() const; // The tree's root, or null.
+	Window *get_window() const; // The nearest one above it in the tree, or null.
 
 	// For use while drawing: in the draw signal or NOTIFICATION_DRAW.
 	void draw_rect(const Rect2 &p_rect, const Color &p_color, bool p_filled, float p_width);

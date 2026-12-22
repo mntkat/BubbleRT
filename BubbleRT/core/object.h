@@ -429,6 +429,8 @@ public:
 	void set_script_instance(ScriptInstance *p_instance);
 	ScriptInstance *get_script_instance() const { return _script_instance; }
 
+	// For free(): true if the object is in use and has arranged to be freed later instead.
+	virtual bool _free_later() { return false; }
 	virtual String to_string();
 };
 

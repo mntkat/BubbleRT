@@ -669,8 +669,7 @@ public:
 		// "sunaba.ui.Button" is "Button": markup written for libsunaba works too.
 		size_t dot = p_element->name.rfind('.');
 		StringName type = dot == String::npos ? p_element->name : p_element->name.substr(dot + 1);
-		if (!ClassDB::class_exists(type) || !ClassDB::is_parent_class(type, "Node") || !ClassDB::can_instantiate(type) ||
-				ClassDB::is_parent_class(type, "Window")) {
+		if (!ClassDB::class_exists(type) || !ClassDB::is_parent_class(type, "Node") || !ClassDB::can_instantiate(type)) {
 			_fail(p_element, "there is no such control");
 			return NULL;
 		}

@@ -27,6 +27,18 @@ static IDirect3DDevice9 *device;
 static D3DPRESENT_PARAMETERS pp;
 static int in_scene, lost;
 
+/* A window besides the main one: a swap chain and depth buffer on the same device. */
+typedef struct D3dTarget {
+	HWND window;
+	int width, height;
+	IDirect3DSwapChain9 *chain; /* NULL after a failure, until the next reset or resize */
+	IDirect3DSurface9 *depth;
+	struct D3dTarget *next;
+} D3dTarget;
+
+static D3dTarget *targets, *selected; /* selected is NULL for the main window */
+static IDirect3DSurface9 *main_depth;
+
 typedef struct {
 	IDirect3DTexture9 *texture;
 	int smooth;
@@ -67,7 +79,66 @@ static void default_states(void) {
 	IDirect3DDevice9_SetTextureStageState(device, 2, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
 }
 
+static void target_release(D3dTarget *t) {
+	if (t->depth) IDirect3DSurface9_Release(t->depth);
+	if (t->chain) IDirect3DSwapChain9_Release(t->chain);
+	t->depth = NULL;
+	t->chain = NULL;
+}
+
+static HRESULT target_acquire(D3dTarget *t) {
+	D3DPRESENT_PARAMETERS p = pp;
+	HRESULT hr;
+	p.BackBufferWidth = t->width;
+	p.BackBufferHeight = t->height;
+	p.hDeviceWindow = t->window;
+	p.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+	hr = IDirect3DDevice9_CreateAdditionalSwapChain(device, &p, &t->chain);
+	if (FAILED(hr)) t->chain = NULL;
+	else {
+		hr = IDirect3DDevice9_CreateDepthStencilSurface(device, t->width, t->height, pp.AutoDepthStencilFormat,
+				D3DMULTISAMPLE_NONE, 0, TRUE, &t->depth, NULL);
+		if (FAILED(hr)) {
+			t->depth = NULL;
+			target_release(t);
+		}
+	}
+	return hr;
+}
+
+/* Points the device at a window's buffers. Setting the render target sets the viewport too. */
+static int bind_target(D3dTarget *t) {
+	IDirect3DSurface9 *back = NULL;
+	HRESULT hr;
+	if (t && !t->chain) return 0;
+	hr = t ? IDirect3DSwapChain9_GetBackBuffer(t->chain, 0, D3DBACKBUFFER_TYPE_MONO, &back)
+			: IDirect3DDevice9_GetBackBuffer(device, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
+	if (FAILED(hr)) return 0;
+	hr = IDirect3DDevice9_SetRenderTarget(device, 0, back);
+	IDirect3DSurface9_Release(back);
+	IDirect3DDevice9_SetDepthStencilSurface(device, t ? t->depth : main_depth);
+	return SUCCEEDED(hr);
+}
+
+/* Resets the device to pp. Swap chains and depth buffers do not survive it; managed textures do. */
+static int reset_device(void) {
+	D3dTarget *t;
+	bind_target(NULL);
+	for (t = targets; t; t = t->next) target_release(t);
+	if (main_depth) IDirect3DSurface9_Release(main_depth);
+	main_depth = NULL;
+	if (FAILED(IDirect3DDevice9_Reset(device, &pp))) return 0;
+	default_states();
+	if (FAILED(IDirect3DDevice9_GetDepthStencilSurface(device, &main_depth))) main_depth = NULL;
+	for (t = targets; t; t = t->next) target_acquire(t);
+	bind_target(selected);
+	return 1;
+}
+
 static void release_all(void) {
+	if (main_depth) IDirect3DSurface9_Release(main_depth);
+	main_depth = NULL;
+	selected = NULL;
 	if (device) IDirect3DDevice9_Release(device);
 	if (d3d) IDirect3D9_Release(d3d);
 	if (d3d9_dll) FreeLibrary(d3d9_dll);
@@ -144,6 +215,7 @@ static int d3d9_open(HWND window, int width, int height, int vsync, RdInfo *info
 	/* Non-power-of-two textures that can wrap. */
 	info->npot = !(caps.TextureCaps & D3DPTEXTURECAPS_POW2);
 	default_states();
+	if (FAILED(IDirect3DDevice9_GetDepthStencilSurface(device, &main_depth))) main_depth = NULL;
 	return 1;
 }
 
@@ -158,8 +230,7 @@ static int ready(void) {
 	if (!device) return 0;
 	if (!lost) return 1;
 	hr = IDirect3DDevice9_TestCooperativeLevel(device);
-	if (hr == D3DERR_DEVICENOTRESET && SUCCEEDED(IDirect3DDevice9_Reset(device, &pp))) {
-		default_states();
+	if (hr == D3DERR_DEVICENOTRESET && reset_device()) {
 		lost = 0;
 	} else if (hr == D3D_OK) {
 		lost = 0;
@@ -168,7 +239,7 @@ static int ready(void) {
 }
 
 static int begin(void) {
-	if (!ready()) return 0;
+	if (!ready() || (selected && !selected->chain)) return 0;
 	if (!in_scene && SUCCEEDED(IDirect3DDevice9_BeginScene(device))) in_scene = 1;
 	return in_scene;
 }
@@ -179,17 +250,22 @@ static void end(void) {
 }
 
 static int d3d9_resize(int width, int height) {
-	HRESULT hr;
 	if (!device || width < 1 || height < 1) return 0;
 	end();
+	if (selected) {
+		selected->width = width;
+		selected->height = height;
+		if (lost) return 0; /* the reset makes it */
+		bind_target(NULL);
+		target_release(selected);
+		return SUCCEEDED(target_acquire(selected)) && bind_target(selected);
+	}
 	pp.BackBufferWidth = width;
 	pp.BackBufferHeight = height;
-	hr = IDirect3DDevice9_Reset(device, &pp);
-	if (FAILED(hr)) {
+	if (!reset_device()) {
 		lost = 1;
 		return 0;
 	}
-	default_states();
 	return 1;
 }
 
@@ -313,8 +389,8 @@ static void d3d9_draw(const RdState *s, int primitive, RdHandle mesh, const RdVe
 	memset(fix, 0, sizeof(fix));
 	fix[0] = fix[5] = fix[15] = 1;
 	fix[10] = 0.5f;
-	fix[12] = -1.0f / (float)pp.BackBufferWidth;
-	fix[13] = 1.0f / (float)pp.BackBufferHeight;
+	fix[12] = -1.0f / (float)(selected ? selected->width : pp.BackBufferWidth);
+	fix[13] = 1.0f / (float)(selected ? selected->height : pp.BackBufferHeight);
 	fix[14] = 0.5f;
 	multiply4(projection, fix, s->projection);
 	IDirect3DDevice9_SetTransform(device, D3DTS_PROJECTION, (const D3DMATRIX *)projection);
@@ -401,7 +477,7 @@ static int d3d9_read_pixels(int x, int y, int w, int h, unsigned char *rgb) {
 	D3DSURFACE_DESC desc;
 	D3DLOCKED_RECT rect;
 	int ok = 0, i, j;
-	if (!ready()) return 0;
+	if (!ready() || (selected && !selected->chain)) return 0;
 	end();
 	if (FAILED(IDirect3DDevice9_GetRenderTarget(device, 0, &target))) return 0;
 	IDirect3DSurface9_GetDesc(target, &desc);
@@ -450,7 +526,9 @@ static int d3d9_present(void) {
 	HRESULT hr;
 	if (!ready()) return 1; /* a lost device draws nothing until it is back */
 	end();
-	hr = IDirect3DDevice9_Present(device, NULL, NULL, NULL, NULL);
+	if (selected && !selected->chain) return 0;
+	hr = selected ? IDirect3DSwapChain9_Present(selected->chain, NULL, NULL, NULL, NULL, 0)
+			: IDirect3DDevice9_Present(device, NULL, NULL, NULL, NULL);
 	if (hr == D3DERR_DEVICELOST) {
 		lost = 1;
 		return 1;
@@ -458,7 +536,48 @@ static int d3d9_present(void) {
 	return SUCCEEDED(hr);
 }
 
+static RdHandle d3d9_window_create(HWND window, int width, int height, char *error) {
+	D3dTarget *t;
+	HRESULT hr = S_OK;
+	if (!device) return NULL;
+	t = (D3dTarget *)calloc(1, sizeof(D3dTarget));
+	if (!t) return NULL;
+	t->window = window;
+	t->width = width;
+	t->height = height;
+	/* On a lost device the reset makes the swap chain. */
+	if (ready()) hr = target_acquire(t);
+	if (FAILED(hr)) {
+		rd_set_error(error, "Cannot create a Direct3D 9 swap chain (0x%08lx)", (unsigned long)hr);
+		free(t);
+		return NULL;
+	}
+	t->next = targets;
+	targets = t;
+	return t;
+}
+
+static void d3d9_window_destroy(RdHandle handle) {
+	D3dTarget **p;
+	for (p = &targets; *p; p = &(*p)->next) {
+		if (*p == (D3dTarget *)handle) {
+			*p = (*p)->next;
+			target_release((D3dTarget *)handle);
+			free(handle);
+			return;
+		}
+	}
+}
+
+static int d3d9_window_select(RdHandle handle) {
+	if (selected == (D3dTarget *)handle) return 1;
+	end();
+	selected = (D3dTarget *)handle;
+	return lost || bind_target(selected);
+}
+
 const RdBackend rd_d3d9_backend = {
 	"d3d9", d3d9_open, d3d9_close, d3d9_resize, d3d9_clear, d3d9_texture_create, d3d9_texture_destroy,
-	d3d9_mesh_create, d3d9_mesh_destroy, d3d9_draw, d3d9_read_pixels, d3d9_present
+	d3d9_mesh_create, d3d9_mesh_destroy, d3d9_draw, d3d9_read_pixels, d3d9_present,
+	d3d9_window_create, d3d9_window_destroy, d3d9_window_select
 };

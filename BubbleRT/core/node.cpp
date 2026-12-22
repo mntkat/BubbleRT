@@ -555,6 +555,38 @@ void Node::queue_free() {
 	}
 }
 
+static std::vector<Node *> &locked_nodes() {
+	static std::vector<Node *> locked;
+	return locked;
+}
+
+NodeLock::NodeLock(Node *p_node) :
+		node(p_node) {
+	locked_nodes().push_back(node);
+}
+
+NodeLock::~NodeLock() {
+	locked_nodes().pop_back();
+}
+
+bool Node::is_in_use() const {
+	const std::vector<Node *> &locked = locked_nodes();
+	for (size_t i = 0; i < locked.size(); i++) {
+		if (locked[i] == this || is_ancestor_of(locked[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool Node::_free_later() {
+	if (!is_in_use()) {
+		return false;
+	}
+	queue_free();
+	return true;
+}
+
 static void append_tree(const Node *p_node, int p_depth, String &r_text) {
 	r_text += String(p_depth * 2, ' ') + p_node->get_name() + " (" + p_node->get_class() + ")\n";
 	for (int i = 0; i < p_node->get_child_count(); i++) {

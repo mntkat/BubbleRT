@@ -120,12 +120,27 @@ public:
 	bool is_processing() const { return processing; }
 	double get_process_delta_time() const;
 
+	// While a NodeLock on this node or one below it exists, free() waits for the end of the frame.
+	bool is_in_use() const;
+	virtual bool _free_later();
+
 	void propagate_notification(int p_what);
 	// Frees the node at the end of the frame.
 	void queue_free();
 	bool is_queued_for_deletion() const { return queued_for_deletion; }
 	void print_tree() const;
 	virtual String to_string();
+};
+
+// Keeps a node that is running signal handlers from being freed by one of them.
+class NodeLock {
+	Node *node;
+	NodeLock(const NodeLock &);
+	void operator=(const NodeLock &);
+
+public:
+	explicit NodeLock(Node *p_node);
+	~NodeLock();
 };
 
 #endif
