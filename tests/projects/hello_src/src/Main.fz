@@ -1,0 +1,10 @@
+// A fizzle app with its sources in src (scriptdir) and its other files in assets.
+#import "app://lib/Util.fz"
+#import "bubblert://BubbleRT.fz"
+
+using BubbleRT;
+using Util;
+
+var host := require("host");
+var text := App.io.loadText("app://data.txt");
+host.done(Util.Util.check(text.contains("from assets")));

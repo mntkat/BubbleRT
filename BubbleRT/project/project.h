@@ -13,14 +13,19 @@ struct ProjectFile {
 	String root_url; // rootUrl, e.g. "app://".
 	String type; // executable, minigame, library, plugin.
 	String language; // fizzle (the default) or lua.
+	String scriptdir; // The source folder, e.g. "src". Empty: the scripts are in the assets folder.
 	String assetsdir; // Default "assets".
-	String luabin; // The main file, relative to the assets folder (Main.fz, main.lua).
+	String luabin; // The main file, relative to the source folder (Main.fz, main.lua).
 	String plugin_entrypoint;
 	std::vector<String> libraries;
 	std::vector<String> compiler_flags; // fizzle: "--no-check" skips the type check.
 
 	bool is_app() const { return type == "executable" || type == "minigame"; }
 	bool is_library() const { return type == "library" || type == "plugin"; }
+	// The folder the scripts are in: scriptdir, or assetsdir without one.
+	const String &get_source_dir() const { return scriptdir.empty() ? assetsdir : scriptdir; }
+	// The extension of the project's scripts, the only files packed from scriptdir.
+	String get_script_extension() const { return language == "lua" ? ".lua" : ".fz"; }
 	static Error load(const String &p_path, ProjectFile &r_project, String &r_error);
 };
 

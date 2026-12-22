@@ -1,0 +1,10 @@
+{
+	"name": "hello_src",
+	"version": "1.0.0",
+	"rootUrl": "app://",
+	"type": "executable",
+	"language": "fizzle",
+	"scriptdir": "src",
+	"assetsdir": "assets",
+	"luabin": "Main.fz"
+}

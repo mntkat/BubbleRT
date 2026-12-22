@@ -53,6 +53,7 @@ A `.fzproj` has the same fields as gamepak's `.sproj`:
 	"rootUrl": "app://",
 	"type": "executable",
 	"language": "fizzle",
+	"scriptdir": "src",
 	"assetsdir": "assets",
 	"luabin": "Main.fz"
 }
@@ -60,7 +61,12 @@ A `.fzproj` has the same fields as gamepak's `.sproj`:
 
 - `type`: `executable` or `minigame` build an `.fzx`; `library` or `plugin` build an `.fzl`.
 - `language`: `fizzle` (the default) or `lua`. Haxe projects are not supported.
-- `luabin`: the main file, relative to the assets folder.
+- `scriptdir`: the source folder (optional). Its scripts (`.fz` files, or `.lua` files in a `lua`
+  project) are packed at the root of the package next to the assets, so `src\lib\Util.fz` is
+  `app://lib/Util.fz`. Other files in it are not packed. A script replaces an asset of the same
+  path. Without `scriptdir`, the scripts are in the assets folder.
+- `assetsdir`: the assets folder (`assets` by default). All of its files are packed.
+- `luabin`: the main file, relative to `scriptdir`, or to the assets folder without one.
 - `compilerFlags`: `"--no-check"` skips the fizzle type check.
 
 ```powershell
@@ -73,11 +79,11 @@ BubbleRT script.fz | script.lua        # run a loose file
 ```
 
 A build type checks fizzle projects with `fizzle.lua`, starting from the main file and
-following its imports, with `rootUrl` mapped to the assets folder; type errors stop the
-build. Imports from other URL roots are read from libraries: the installed ones (below) and
+following its imports, with `rootUrl` mapped to the source folder (`scriptdir`, or the assets
+folder without one); type errors stop the build. Imports from other URL roots are read from libraries: the installed ones (below) and
 the project's `"libraries"` entries, each a `.fzl` path relative to the project or a library
-name looked up as `<libraries folder>\<name>.fzl`. It then writes an uncompressed zip with the assets (paths relative to the assets
-folder). Sunaba's JSON resource formats (`.vscn`, `.vpfb`, ...) are converted to MessagePack
+name looked up as `<libraries folder>\<name>.fzl`. It then writes an uncompressed zip with the assets and
+scripts (paths relative to their folders). Sunaba's JSON resource formats (`.vscn`, `.vpfb`, ...) are converted to MessagePack
 with `.dat` added to the name, as gamepak does. The zip also gets `header.json` (`name`,
 `version`, `rootUrl`, `luabin`, `runtime`, `type`) and `filesystem.json`. As in gamepak, a
 `lua` project's runtime is written as `sunaba-lua`.

@@ -540,6 +540,30 @@ static void test_project(const String &p_dir, const String &p_name, const String
 	}
 }
 
+// scriptdir: only scripts are packed from it, over the assets.
+static void test_source_dir(const String &p_dir, const String &p_tmp) {
+	String out = build_project(p_dir, "hello_src_lua", p_tmp);
+	Package pkg;
+	CHECK(pkg.open(out) == OK);
+	CHECK(pkg.has_file("main.lua"));
+	CHECK(pkg.has_file("lib/util.lua"));
+	CHECK(pkg.has_file("data.txt"));
+	CHECK(!pkg.has_file("notes.txt"));
+	CHECK(!pkg.has_file("src/main.lua"));
+	CHECK_EQ(pkg.get_files().size(), 5); // With header.json and filesystem.json.
+
+	// A scriptdir that does not exist stops the build (expected ERROR print).
+	String dir = p_tmp + "/projects/no_src";
+	fs_make_dir(dir + "/assets");
+	fs_write_file(dir + "/assets/main.lua", "");
+	fs_write_file(dir + "/no_src.fzproj",
+			"{\"name\": \"no_src\", \"language\": \"lua\", \"scriptdir\": \"src\", \"luabin\": \"main.lua\"}");
+	ProjectBuilder b;
+	b.set_verbose(false);
+	CHECK(b.build(dir + "/no_src.fzproj", p_tmp + "/no_src") == ERR_FILE_NOT_FOUND);
+	printf("ok   source folders\n");
+}
+
 int main(int argc, char **argv) {
 	String tests = argc > 1 ? str_replace(argv[1], "\\", "/") : String("tests");
 	register_core_types();
@@ -580,6 +604,9 @@ int main(int argc, char **argv) {
 	String lib = build_project(tests + "/projects", "hello_lib", tmp);
 	test_project(tests + "/projects", "hello_lua", tmp, false, std::vector<String>(1, lib));
 	test_project(tests + "/projects", "hello_fizzle", tmp, true);
+	test_project(tests + "/projects", "hello_src", tmp, true);
+	test_project(tests + "/projects", "hello_src_lua", tmp, false);
+	test_source_dir(tests + "/projects", tmp);
 
 	// An app package with its own extension: hello_ext, with the Pkg build of the sample.
 	String pkg_dll = fs_get_exe_dir() + "/test_extensions/sample_pkg.dll";

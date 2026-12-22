@@ -1,0 +1,10 @@
+namespace Util;
+
+public static class Util {
+	static func check(ok : Bool) : String {
+		if (ok) {
+			return "ok";
+		}
+		return "wrong";
+	}
+}

@@ -50,6 +50,7 @@ Error ProjectFile::load(const String &p_path, ProjectFile &r_project, String &r_
 	p.root_url = get_str(d, "rootUrl");
 	p.type = get_str(d, "type", "executable");
 	p.language = get_str(d, "language", "fizzle");
+	p.scriptdir = get_str(d, "scriptdir");
 	p.assetsdir = get_str(d, "assetsdir", "assets");
 	p.luabin = get_str(d, "luabin");
 	p.plugin_entrypoint = get_str(d, "pluginEntrypoint");
@@ -174,6 +175,28 @@ static bool has_flag(const ProjectFile &p, const char *p_flag) {
 	return false;
 }
 
+// The files to pack: their path in the package, mapped to their path on disk. Everything in the
+// assets folder, then the scripts in scriptdir, which replace assets of the same path.
+static void collect_package_files(const ProjectFile &p, const String &p_proj_dir, std::map<String, String> &r_files) {
+	std::vector<String> list;
+	String assets_path = p_proj_dir + "/" + p.assetsdir;
+	if (fs_dir_exists(assets_path)) {
+		fs_list_files(assets_path, list);
+		for (size_t i = 0; i < list.size(); i++) {
+			r_files[list[i]] = assets_path + "/" + list[i];
+		}
+	}
+	if (!p.scriptdir.empty()) {
+		String source_path = p_proj_dir + "/" + p.scriptdir;
+		fs_list_files(source_path, list);
+		for (size_t i = 0; i < list.size(); i++) {
+			if (str_ends_with(str_to_lower(list[i]), p.get_script_extension())) {
+				r_files[list[i]] = source_path + "/" + list[i];
+			}
+		}
+	}
+}
+
 static String fix_output_path(const ProjectFile &p, const String &p_proj_dir, const String &p_output) {
 	String want = p.is_app() ? ".fzx" : ".fzl";
 	String other = p.is_app() ? ".fzl" : ".fzx";
@@ -221,6 +244,7 @@ Error ProjectBuilder::build(const String &p_project_path, const String &p_output
 	}
 
 	String assets_path = proj_dir + "/" + proj.assetsdir;
+	String source_path = proj_dir + "/" + proj.get_source_dir();
 	String output = fix_output_path(proj, proj_dir, p_output);
 	if (!fs_make_dir(path_get_base_dir(output))) {
 		print_error("Cannot create the output folder for " + output);
@@ -228,11 +252,15 @@ Error ProjectBuilder::build(const String &p_project_path, const String &p_output
 	}
 
 	if (proj.is_app() && proj.luabin.empty()) {
-		print_error("The project has no luabin (its main " + String(proj.language == "fizzle" ? ".fz" : ".lua") + " file, relative to " + proj.assetsdir + ").");
+		print_error("The project has no luabin (its main " + proj.get_script_extension() + " file, relative to " + proj.get_source_dir() + ").");
 		return ERR_INVALID_DATA;
 	}
-	if (!proj.luabin.empty() && !fs_file_exists(assets_path + "/" + proj.luabin)) {
-		print_error("The main file does not exist: " + assets_path + "/" + proj.luabin);
+	if (!proj.scriptdir.empty() && !fs_dir_exists(source_path)) {
+		print_error("The source folder (scriptdir) does not exist: " + source_path);
+		return ERR_FILE_NOT_FOUND;
+	}
+	if (!proj.luabin.empty() && !fs_file_exists(source_path + "/" + proj.luabin)) {
+		print_error("The main file does not exist: " + source_path + "/" + proj.luabin);
 		return ERR_FILE_NOT_FOUND;
 	}
 
@@ -266,7 +294,7 @@ Error ProjectBuilder::build(const String &p_project_path, const String &p_output
 			}
 			rt.set_file_reader(check_reader, io.ptr());
 			String diagnostics;
-			bool ok = fizzle_check(rt, assets_path + "/" + proj.luabin, proj.root_url, assets_path, diagnostics);
+			bool ok = fizzle_check(rt, source_path + "/" + proj.luabin, proj.root_url, source_path, diagnostics);
 			if (!diagnostics.empty()) {
 				print_line(diagnostics);
 			}
@@ -279,17 +307,16 @@ Error ProjectBuilder::build(const String &p_project_path, const String &p_output
 
 	ZipWriter zip;
 	VFileSystemBuilder vfs;
-	std::vector<String> files;
-	if (fs_dir_exists(assets_path)) {
-		fs_list_files(assets_path, files);
-	} else if (verbose) {
+	if (verbose && !fs_dir_exists(assets_path)) {
 		print_line("Warning: no assets folder at " + assets_path);
 	}
-	for (size_t i = 0; i < files.size(); i++) {
-		const String &rel = files[i];
+	std::map<String, String> files;
+	collect_package_files(proj, proj_dir, files);
+	for (std::map<String, String>::const_iterator it = files.begin(); it != files.end(); ++it) {
+		const String &rel = it->first;
 		String data;
-		if (!fs_read_file(assets_path + "/" + rel, data)) {
-			print_error("Cannot read " + assets_path + "/" + rel);
+		if (!fs_read_file(it->second, data)) {
+			print_error("Cannot read " + it->second);
 			return ERR_FILE_CANT_READ;
 		}
 		vfs.add_file(rel);
@@ -305,7 +332,7 @@ Error ProjectBuilder::build(const String &p_project_path, const String &p_output
 			name += ".dat";
 		}
 		if (verbose) {
-			print_line("Adding asset file: " + rel);
+			print_line("Adding file: " + rel);
 		}
 		zip.add(name, data);
 	}
