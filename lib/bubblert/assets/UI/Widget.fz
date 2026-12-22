@@ -1,0 +1,49 @@
+namespace BubbleRT.UI;
+
+using BubbleRT.Core;
+
+// A control whose children come from BXML markup, as libsunaba's Widget:
+//
+//   class Counter extends Widget {
+//       func init() : Void {
+//           load("app://Counter.bxml");
+//           var button : Button = find("add");
+//           button.onPressed(() => { ... });
+//       }
+//   }
+class Widget extends Control {
+	constructor(?source : Any) {
+		super(source == null ? "Widget" : source);
+		if (source == null) {
+			init();
+		}
+	}
+
+	// Override this to load markup and connect signals. It runs in the constructor, before the
+	// first values of a subclass's own fields are set, so give those no first value.
+	func init() : Void {
+	}
+
+	// Replaces the children with those of a BXML file. Throws where and what is wrong with it.
+	func load(path : String) : Void {
+		if (call("load", [path]) != true) throw getError();
+	}
+
+	// The same with markup from a string; relative paths in it start at `path`.
+	func parseMarkup(markup : String, path : String = "") : Void {
+		if (call("parse_markup", [markup, path]) != true) throw getError();
+	}
+
+	func getError() : String { return call("get_error"); }
+
+	// Whether new markup is added to the children there are.
+	get keepChildren() : Bool { return get("keep_children"); }
+	set keepChildren(value : Bool) { set("keep_children", value); }
+
+	// The node with this name, at any depth: `var ok : Button = find("ok");`
+	func find(name : String) : Any {
+		var node : Any = UI.wrap(call("find_child", [name]));
+		if (node == null) throw "There is no node named " + name;
+		return node;
+	}
+}

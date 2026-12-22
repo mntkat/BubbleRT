@@ -733,8 +733,10 @@ void NativeExtension::_bind_methods() {
 // ------------------------------------------------------------------ NativeExtensionManager
 
 static std::vector<Ref<NativeExtension> > &_loaded() {
-	static std::vector<Ref<NativeExtension> > loaded;
-	return loaded;
+	// Never destroyed: after exit() (Lua's os.exit) the classes to unregister may be gone. A normal
+	// end calls unload_all().
+	static std::vector<Ref<NativeExtension> > *loaded = new std::vector<Ref<NativeExtension> >;
+	return *loaded;
 }
 
 static int current_level = -1;

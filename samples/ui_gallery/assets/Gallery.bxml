@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<bxml fullscreen="true" name="gallery">
+	<body>
+		<VBoxContainer fullRect="true" separation="0">
+			<PanelContainer themeTypeVariation="Topbar">
+				<HBoxContainer separation="4">
+					<MenuButton name="fileMenu" text="File">
+						<menuItem label="Clear the form" id="1"/>
+						<menuItem separator="true"/>
+						<menuItem label="Quit" id="2"/>
+					</MenuButton>
+					<MenuButton name="viewMenu" text="View">
+						<menuItem label="Show the log" id="1" checkable="true" checked="true"/>
+						<menuItem label="Disabled" disabled="true"/>
+					</MenuButton>
+					<Control sizeFlagsHorizontal="expandFill"/>
+					<Label text="Theme" verticalAlignment="center"/>
+					<OptionButton name="theme" customMinimumSize="130, 0"/>
+				</HBoxContainer>
+			</PanelContainer>
+			<MarginContainer margin="10" sizeFlagsVertical="expandFill">
+				<HSplitContainer>
+					<TabContainer name="tabs" sizeFlagsHorizontal="expandFill" sizeFlagsStretchRatio="2">
+						<MarginContainer tabTitle="Form" margin="10">
+							<VBoxContainer separation="10">
+								<GridContainer columns="2" hSeparation="12" vSeparation="8">
+									<Label text="Name"/>
+									<LineEdit name="userName" sizeFlagsHorizontal="expandFill" placeholderText="Your name" clearButtonEnabled="true"/>
+									<Label text="Password"/>
+									<LineEdit name="password" secret="true" text="hunter2"/>
+									<Label text="Size"/>
+									<SpinBox name="size" minValue="1" maxValue="64" value="12" suffix="px"/>
+									<Label text="Volume"/>
+									<HSlider name="volume" value="60"/>
+								</GridContainer>
+								<HSeparator/>
+								<HBoxContainer separation="16">
+									<CheckBox name="agree" text="I agree"/>
+									<CheckBox text="Small" buttonGroup="sizes" buttonPressed="true"/>
+									<CheckBox text="Large" buttonGroup="sizes"/>
+									<CheckButton name="fast" text="Fast" buttonPressed="true"/>
+								</HBoxContainer>
+								<ProgressBar name="progress" value="60"/>
+								<HBoxContainer separation="8">
+									<Button name="greet" text="Greet" tooltipText="Says hello in the log"/>
+									<Button name="open" text="Open a popup"/>
+									<Button text="Disabled" disabled="true"/>
+								</HBoxContainer>
+							</VBoxContainer>
+						</MarginContainer>
+						<MarginContainer tabTitle="Text" margin="10">
+							<TextEdit name="notes" wrapMode="boundary">Type here. Long lines wrap at the edge of the box, and the arrow keys, Ctrl+Z and the clipboard work as you expect.
+
+Emoji have to wait, but こんにちは does not.</TextEdit>
+						</MarginContainer>
+						<ScrollContainer tabTitle="Scrolling" name="scroll" followFocus="true">
+							<VBoxContainer name="many" sizeFlagsHorizontal="expandFill" separation="4"/>
+						</ScrollContainer>
+					</TabContainer>
+					<VBoxContainer name="side" sizeFlagsHorizontal="expandFill" separation="6">
+						<Label text="Log" fontSize="16"/>
+						<ItemList name="log" sizeFlagsVertical="expandFill"/>
+					</VBoxContainer>
+				</HSplitContainer>
+			</MarginContainer>
+		</VBoxContainer>
+		<PopupPanel name="popup">
+			<MarginContainer margin="12">
+				<VBoxContainer separation="10">
+					<Label text="Click anywhere else to close me."/>
+					<Button name="closePopup" text="Close" sizeFlagsHorizontal="shrinkCenter"/>
+				</VBoxContainer>
+			</MarginContainer>
+		</PopupPanel>
+	</body>
+</bxml>

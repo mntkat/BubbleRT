@@ -11,6 +11,7 @@
 #include "../BubbleRT/core/message_queue.h"
 #include "../BubbleRT/core/ref_counted.h"
 #include "../BubbleRT/core/register_core_types.h"
+#include "../BubbleRT/scene/register_scene_types.h"
 #include "../BubbleRT/core/string_utils.h"
 #include "../BubbleRT/io/io_zip.h"
 #include "../BubbleRT/project/app.h"
@@ -564,7 +565,64 @@ static void test_source_dir(const String &p_dir, const String &p_tmp) {
 	printf("ok   source folders\n");
 }
 
+// The classes, as JSON, for tools/gen_ui_library.py.
+static void dump_api() {
+	std::vector<StringName> classes;
+	ClassDB::get_class_list(&classes);
+	Array out;
+	for (size_t i = 0; i < classes.size(); i++) {
+		Dictionary c;
+		c.set("name", classes[i].str());
+		c.set("inherits", ClassDB::get_parent_class(classes[i]).str());
+		c.set("creatable", ClassDB::can_instantiate(classes[i]));
+		Array methods, properties, signals, constants;
+		std::vector<MethodInfo> list;
+		ClassDB::get_method_list(classes[i], &list, true);
+		for (size_t m = 0; m < list.size(); m++) {
+			MethodBind *bind = ClassDB::get_method(classes[i], list[m].name);
+			Dictionary d = list[m].to_dict();
+			d.set("static", bind->is_static());
+			d.set("vararg", bind->is_vararg());
+			d.set("returns", bind->has_return());
+			methods.push_back(d);
+		}
+		std::vector<PropertyInfo> props;
+		ClassDB::get_property_list(classes[i], &props, true);
+		for (size_t p = 0; p < props.size(); p++) {
+			properties.push_back(props[p].to_dict());
+		}
+		list.clear();
+		ClassDB::get_signal_list(classes[i], &list, true);
+		for (size_t m = 0; m < list.size(); m++) {
+			signals.push_back(list[m].to_dict());
+		}
+		std::vector<StringName> names;
+		ClassDB::get_integer_constant_list(classes[i], &names, true);
+		for (size_t n = 0; n < names.size(); n++) {
+			Dictionary d;
+			d.set("name", names[n].str());
+			d.set("value", ClassDB::get_integer_constant(classes[i], names[n]));
+			constants.push_back(d);
+		}
+		c.set("methods", methods);
+		c.set("properties", properties);
+		c.set("signals", signals);
+		c.set("constants", constants);
+		out.push_back(c);
+	}
+	printf("%s\n", JSON::stringify(out, "").c_str());
+}
+
 int main(int argc, char **argv) {
+	if (argc > 1 && strcmp(argv[1], "--dump-api") == 0) {
+		register_core_types();
+		register_io_types();
+		register_scene_types();
+		dump_api();
+		unregister_scene_types();
+		unregister_core_types();
+		return 0;
+	}
 	String tests = argc > 1 ? str_replace(argv[1], "\\", "/") : String("tests");
 	register_core_types();
 	register_extension_types();
@@ -574,6 +632,7 @@ int main(int argc, char **argv) {
 	NativeExtensionManager::initialize_extensions(FZ_INITIALIZATION_CORE);
 	register_lua_script_types();
 	register_io_types();
+	register_scene_types();
 	NativeExtensionManager::initialize_extensions(FZ_INITIALIZATION_SCRIPT);
 	ClassDB::register_class<TestNode>();
 	ClassDB::register_class<TestRes>();
@@ -604,6 +663,7 @@ int main(int argc, char **argv) {
 	String lib = build_project(tests + "/projects", "hello_lib", tmp);
 	test_project(tests + "/projects", "hello_lua", tmp, false, std::vector<String>(1, lib));
 	test_project(tests + "/projects", "hello_fizzle", tmp, true);
+	test_project(tests + "/projects", "hello_ui", tmp, true);
 	test_project(tests + "/projects", "hello_src", tmp, true);
 	test_project(tests + "/projects", "hello_src_lua", tmp, false);
 	test_source_dir(tests + "/projects", tmp);
@@ -649,6 +709,7 @@ int main(int argc, char **argv) {
 	}
 
 	CHECK_EQ(TestNode::live, 0);
+	unregister_scene_types();
 	NativeExtensionManager::unload_all();
 	CHECK(!ClassDB::class_exists("SampleCounter"));
 	unregister_core_types();

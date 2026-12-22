@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<bxml fullscreen="true" name="counter">
+	<head/>
+	<body>
+		<sunaba.ui.VBoxContainer name="box" fullRect="true">
+			<sunaba.ui.Label name="count" text="0"/>
+			<sunaba.ui.Button name="add" text="Add"/>
+			<Widget name="part" src="parts/Part.bxml"/>
+		</sunaba.ui.VBoxContainer>
+	</body>
+</bxml>

@@ -1,5 +1,7 @@
 #include "lua_runtime.h"
 
+#include "lua_bit32.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -27,6 +29,7 @@ bool LuaRuntime::init() {
 	L = luaL_newstate();
 	ERR_FAIL_COND_V_MSG(L == NULL, false, "Could not create a Lua state.");
 	luaL_openlibs(L);
+	lua_open_bit32(L);
 
 	handle = Ref<LuaStateHandle>(memnew(LuaStateHandle));
 	handle->L = L;

@@ -68,6 +68,22 @@ class Renderer {
 	// The 0xRRGGBB color drawn at (x, y) since the last present, or -1.
 	static func getPixel(x : Int, y : Int) : Int { return call("get_pixel", [x, y]).asInt(); }
 
+	// A rectangle drawn since the last present: rows from the top, 3 bytes (red, green, blue) a pixel.
+	static func readPixels(x : Int, y : Int, width : Int, height : Int) : String {
+		var pixels := call("read_pixels", [x, y, width, height]).asString();
+		if (pixels == "") throw "Renderer.read_pixels failed: " + getError();
+		return pixels;
+	}
+
+	// Sleeps until there is an event, or this many milliseconds.
+	static func waitEvents(milliseconds : Int) : Void { run("wait_events", [milliseconds]); }
+	// A Control.CURSOR_* number: 0 the arrow, 1 the text cursor, 2 the hand...
+	static func setCursor(shape : Int) : Void { command("set_cursor", [shape]); }
+	static get clipboard() : String { return call("get_clipboard").asString(); }
+	static set clipboard(text : String) { command("set_clipboard", [text]); }
+	// Whether Windows is set to dark apps.
+	static func isDarkMode() : Bool { return call("is_dark_mode").asBool(); }
+
 	// Milliseconds since an arbitrary start.
 	static func getTicks() : Int { return call("get_ticks").asInt(); }
 	static func delay(milliseconds : Int) : Void { command("delay", [milliseconds]); }
@@ -181,6 +197,18 @@ class Renderer {
 		command("update_texture", [texture, rgba]);
 	}
 
+	// `source` is the name of an installed font, or the bytes of a TrueType or OpenType file.
+	static func loadFont(source : String, size : Int, weight : Int = 0, italic : Bool = false) : RendererFont {
+		var result := NativeObject.callStatic("Renderer", "load_font", Convert.toArrayList([source, size, weight, italic]));
+		if (result.isNull()) throw "Renderer.load_font failed: " + getError();
+		return new RendererFont(result.asReference());
+	}
+
+	// UTF-8 text with the start of its baseline at (x, y).
+	static func drawText(font : RendererFont, text : String, x : Float, y : Float, rgb : Int = 0xffffff, alpha : Float = 1.0) : Void {
+		command("draw_text", [font, text, x, y, rgb, alpha]);
+	}
+
 	private static func texture(result : Variant, method : String) : RendererTexture {
 		if (result.isNull()) throw "Renderer." + method + " failed: " + getError();
 		return new RendererTexture(result.asReference());
@@ -204,6 +232,21 @@ class RendererTexture extends Reference {
 
 	get height() : Int {
 		return NativeObject.callStatic("Renderer", "texture_height", Convert.toArrayList([this])).asInt();
+	}
+}
+
+class RendererFont extends Reference {
+	constructor(source : NativeReference) {
+		super(source);
+	}
+
+	// Pixels above and below the baseline.
+	get ascent() : Int { return measure("font_ascent", [this]); }
+	get descent() : Int { return measure("font_descent", [this]); }
+	func textWidth(text : String) : Int { return measure("text_width", [this, text]); }
+
+	private func measure(method : String, args : Array<Any>) : Int {
+		return NativeObject.callStatic("Renderer", method, Convert.toArrayList(args)).asInt();
 	}
 }
 

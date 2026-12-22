@@ -5,20 +5,23 @@ Visual C++ 2008 (C++03), uses Lua 5.1, and only needs KERNEL32.dll (subsystem 5.
 2000 and later). Optional native extensions provide SDL 1.2 video, input and audio, and a 2D/3D renderer over
 Direct3D 9, OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1.
 
-It has six parts:
+It has seven parts:
 
 - **`BubbleRT/core`**: a Godot-style Variant and Object system: Variant (Godot 4 type numbers),
   Array, Dictionary, StringName, Vector2/Vector2i/Rect2/Rect2i/Color, Object, RefCounted
   and `Ref<T>`, ClassDB with method binds, properties, signals and constants, Callable and
-  Signal, ObjectDB, MessageQueue (deferred calls), Engine singletons and JSON.
+  Signal, ObjectDB, MessageQueue (deferred calls), Engine singletons, JSON, and Node and SceneTree.
 - **`BubbleRT/script`**: Lua 5.1 bindings in libsunaba's style: the globals `Variant`,
   `ArrayList`, `Dictionary`, `NativeObject`, `NativeReference`, `Callable`, `Signal`,
   `Vector2`, `Vector2i`, `Rect2`, `Rect2i` and `Color`, with camelCase methods, so Sunaba's
-  Haxe externs and fizzle foreign classes line up. `LuaRuntime` owns a state.
+  Haxe externs and fizzle foreign classes line up. `LuaRuntime` owns a state. It also has
+  Lua 5.2's `bit32`, which the fizzle compiler needs.
 - **`BubbleRT/io`**: Sunaba's IoInterface system (see below). Apps reach their files
   through URL roots such as `app://` and `user://`.
 - **`BubbleRT/extension`**: native extensions in the manner of Godot's GDExtension: DLLs,
   written in C against `bubblert_extension.h`, that add classes to the engine (see below).
+- **`BubbleRT/scene`**: a Godot-style user interface: controls, containers, themes, windows and BXML
+  markup (see [User interface](#user-interface)).
 - **`BubbleRT/project`**: a gamepak-style build system. A `.fzproj` file is packed into an
   `.fzx` (app) or `.fzl` (library), and those packages are run.
 - **`BubbleRT/main.cpp`**: the `BubbleRT` command line.
@@ -32,7 +35,7 @@ It has six parts:
 `build.bat` finds Visual Studio 2008 itself, compiles Lua as C++ (`/TP`, so a Lua error
 unwinds C++ destructors), and writes `build\BubbleRT.exe` and `build\bubblert_tests.exe`.
 It also builds the sample native extension (`tests\extensions\sample`) into
-`build\test_extensions` for the tests, copies the fizzle compiler (`..\fizzle\bin\fizzle.lua`) next to the exe and builds the
+`build\test_extensions` for the tests, copies the fizzle compiler (`..\fizzle\bin\fizzle.lua`) next to the exe when it is newer, and builds the
 core library (`lib\bubblert`) into `build\libraries\bubblert.fzl`. It builds the bundled
 SDL 1.2 sources with the Windows SDK and installs the extension in `build\extensions\sdl12`, and
 builds the renderer extension into `build\extensions\renderer`. `build.bat
@@ -474,12 +477,19 @@ r("close_window")
   uploaded again the next time they are drawn.
 - **Events.** `poll_event()` returns the same events as SDL12 (`quit`, `key_down`/`key_up` with
   SDL-style key names, `mouse_motion`, `mouse_down`/`mouse_up`). It also returns `text`,
-  `mouse_wheel`, `resize`, `expose`, `focus_gained` and `focus_lost`.
+  `mouse_wheel`, `mouse_leave`, `resize`, `expose`, `focus_gained` and `focus_lost`. `wait_events(ms)`
+  sleeps until there is one.
 - **Readback and timing.** `get_pixel(x, y)` reads the frame drawn so far, before `present()`.
+  `read_pixels(x, y, width, height)` reads a rectangle as RGB bytes, for screenshots.
   `get_ticks`, `delay` and `get_error` work as in SDL12.
+- **Text.** `load_font(source, size, weight = 0, italic = false)` takes the name of an installed font
+  or the bytes of a TrueType or OpenType file. `draw_text(font, text, x, y, rgb, alpha)` draws UTF-8
+  text with its baseline at `y`; `text_width`, `char_advance`, `font_ascent` and `font_descent`
+  measure it. Characters the font lacks come from other Windows fonts.
+- **Desktop.** `set_clipboard`, `get_clipboard`, `set_cursor(shape)` and `is_dark_mode()`.
 
 From fizzle, `bubblert://BubbleRT.fz` wraps the extension as `Renderer`, `RendererTexture`,
-`RendererMesh` and `RendererEvent`, with camelCase methods (`Renderer.openWindow`,
+`RendererMesh`, `RendererFont` and `RendererEvent`, with camelCase methods (`Renderer.openWindow`,
 `Renderer.drawMesh`, ...). Failed calls throw. The [Orbit](samples/orbit/assets/Main.fz) sample
 shows a lit, textured 3D scene with a 2D overlay. Press **1**–**4** to switch backends while it
 runs:
@@ -544,12 +554,142 @@ other `BaseObject`s):
 
 `tests/projects/hello_fizzle` uses the library.
 
+## User interface
+
+A UI framework after Godot 4's, with libsunaba's names and markup: a tree of nodes, controls that
+lay themselves out with anchors or in containers, themes, and BXML files for screens. The
+Renderer extension draws it, so it runs on Direct3D 9 and on every OpenGL backend.
+
+```
+#import "bubblert://UI.fz"
+
+using BubbleRT.Core;
+using BubbleRT.UI;
+
+class Counter extends Widget {
+	private var count : Int;
+
+	func init() : Void {
+		load("app://Counter.bxml");
+		count = 0;
+		var label : Label = find("count");
+		var button : Button = find("add");
+		button.onPressed(() => {
+			count++;
+			label.text = "You clicked me " + count + " times!";
+		});
+	}
+}
+
+var tree := new SceneTree();
+tree.root.title = "Counter";
+tree.root.size = new Vector2i(400, 300);
+tree.root.addChild(new Counter());
+tree.run();
+```
+
+```xml
+<bxml fullscreen="true" name="counter">
+	<body>
+		<CenterContainer fullRect="true">
+			<VBoxContainer separation="8">
+				<Label name="count" text="You clicked me 0 times!"/>
+				<Button name="add" text="Click me!"/>
+			</VBoxContainer>
+		</CenterContainer>
+	</body>
+</bxml>
+```
+
+The [UI gallery](samples/ui_gallery/assets/Main.fz) sample shows the controls and themes:
+
+```powershell
+.\build\BubbleRT.exe build samples\ui_gallery\ui_gallery.fzproj
+```
+
+```powershell
+.\build\BubbleRT.exe run samples\ui_gallery\bin\ui_gallery.fzx -- --theme "Dark Red"
+```
+
+### Nodes and windows
+
+`Node` (in `BubbleRT/core`) has a name, a parent and children: `add_child`, `get_node("Box/Ok")`,
+`find_child("Ok")`, groups, `queue_free()` and the signals `ready`, `tree_entered` and so on.
+Nodes are not reference counted: freeing one frees its children, and a node that never got a
+parent must be freed by hand.
+
+`SceneTree` runs a tree. `run()` goes on until `quit()`; `process(delta)` runs one frame, for apps
+with their own loop. Its `root` is the `Window`. The window opens at the first frame, is drawn
+again only when something changed, and quits the tree when closed (unless `auto_accept_quit` is
+off; `close_requested` is emitted either way). There is one window: popups and tooltips are drawn
+inside it. With `headless` on it never opens, but layout and `push_input(event)` work, which is how
+the tests click buttons. To draw a game under the UI, turn on `transparent_bg` and draw with
+`Renderer` in the `draw_background` signal.
+
+### Controls
+
+| | |
+|---|---|
+| Containers | `HBoxContainer`, `VBoxContainer`, `GridContainer`, `MarginContainer`, `CenterContainer`, `PanelContainer`, `HFlowContainer`, `VFlowContainer`, `HSplitContainer`, `VSplitContainer`, `ScrollContainer`, `TabContainer` |
+| Buttons | `Button`, `CheckBox` (a radio button in a `ButtonGroup`), `CheckButton`, `OptionButton`, `MenuButton` |
+| Text | `Label`, `LineEdit`, `TextEdit` |
+| Numbers | `HSlider`, `VSlider`, `SpinBox`, `ProgressBar`, `HScrollBar`, `VScrollBar` |
+| Other | `Panel`, `ColorRect`, `TextureRect` (PNG), `ItemList`, `TabBar`, `HSeparator`, `VSeparator`, `Popup`, `PopupPanel`, `PopupMenu`, `Widget` |
+
+Properties, methods, signals and numbers are Godot's: `size_flags_horizontal`, `grab_focus()`,
+`text_submitted`. Tab, the arrow keys, Enter and Space work as in Godot. In fizzle they are in
+camelCase, and each signal has a method that connects it: `button.onPressed(...)`,
+`edit.onTextSubmitted(...)`. From Lua, use `NativeObject.new("Button")` with `get`, `set`, `call`
+and `connect`. For a control of your own, connect to a `Control`'s `draw` signal (and call its
+`draw_rect`, `draw_string`, ... there) and to `gui_input`.
+
+`lib/bubblert/assets/UI/Classes.fz` is generated from the engine's classes: after changing what
+one binds, build, run `python tools\gen_ui_library.py` and build again.
+
+### BXML
+
+An element is a class; `sunaba.ui.Button` and `Button` are the same. An attribute is a property in
+camelCase, with a value of its type: `text`, `12`, `true`, `x, y` for a Vector2, `#ff8000` for a
+color, a name (`center`, `HorizontalAlignment.center`) or number for a choice, and a path for a
+picture or a font. Paths may be relative to the BXML file. Text inside an element is its `text`.
+
+These attributes are not properties:
+
+| Attribute | |
+|---|---|
+| `fullRect="true"`, `layoutPreset="bottomRight"` | The anchors. `offsetLeft` and so on adjust them |
+| `fontSize`, `fontColor` | Theme overrides |
+| `separation`, `hSeparation`, `vSeparation` | The gaps in a container |
+| `margin="8"` or `"left, top, right, bottom"` | A `MarginContainer`'s margins, or `marginLeft` and so on |
+| `tabTitle` | The title of a `TabContainer`'s page |
+| `buttonGroup="name"` | Buttons with the same name are one group |
+| `theme="Dark Red"` | A theme for this control and those in it |
+
+`MenuButton`, `OptionButton` and `PopupMenu` take `<menuItem label="Open" id="1"/>` elements, which
+may be `checkable`, `radioCheckable`, `checked`, `disabled` or a `separator`, and have an `icon` and
+a `tooltip`. `<Widget src="Part.bxml"/>` puts one file in another. A mistake is an error with its
+file and line, and leaves the widget as it was.
+
+BXML is libsunaba's SUML under another name: apart from the root element, SUML files that use only
+the controls above should load.
+
+### Themes
+
+The default themes are Sunaba's, light and dark, each with eleven other accent colors, with text in
+Windows' Tahoma. `ThemeDB.useTheme("System")` follows the Windows setting and is the default;
+`ThemeDB.getThemeNames()` lists the others. `ThemeDB.loadNamed` and `control.theme` give part of a
+window its own theme, and `addThemeColorOverride` and its siblings change one control. `.tres` theme
+files from Godot load too, as far as their resources are ones BubbleRT has.
+
+`tools\import_theme.py` copies the themes from Sunaba again.
+
 ## Tests
 
 `tests/test_main.cpp` covers the core, the packaging code and the IoInterface classes. It also runs
 `tests/lua/*.lua` against the bindings, then builds and runs the sample projects in
 `tests/projects`: a Lua app, which uses `__ioManager` with a library (`hello_lib.fzl`) and
-`user://`, and a fizzle app on the core library.
+`user://`, a fizzle app on the core library, and one on the UI library. `tests/lua/test_ui.lua` checks
+layout, input, editing, menus and BXML in a window that is never opened.
 
 The native extension tests load the sample extension as an installed one
 (`build\test_extensions`). They use its classes from C++ (`ClassDB`) and from Lua
@@ -560,7 +700,7 @@ extension. Without the DLLs, these tests are skipped.
 `build.bat test` also runs `tests/extensions/sdl12.lua` with SDL's dummy video and audio
 drivers to exercise the installed extension without opening a window or a sound device. It then
 runs `tests/extensions/renderer.lua`, which draws on every backend in a hidden window and checks
-the pixels: edges, blending, texture orientation, transforms, depth, lighting and culling. Backends
+the pixels: edges, text, blending, texture orientation, transforms, depth, lighting and culling. Backends
 that cannot start on the machine are skipped, but at least one must run.
 
 ## Not done yet
@@ -568,4 +708,6 @@ that cannot start on the machine are skipped, but at least one must run.
 - Packages do not record the libraries they need: `"libraries"` is used at build time only,
   and running an app mounts the installed and `--lib` libraries.
 - Script classes (`NativeObject.new` with a script type other than 0) and Sunaba's other API
-  classes (nodes, resources and so on) are not implemented.
+  classes are not implemented. Of its `sunaba.ui`, there is no `Tree`, `RichTextLabel`, `CodeEdit`,
+  `GraphEdit`, color picker, dialogs or submenus. Text has no right-to-left layout or color emoji, and
+  the UI is not scaled on high-DPI screens.

@@ -74,8 +74,9 @@ typedef struct RdBackend {
 	/* Draws either a mesh (vertices NULL) or the given arrays. indices may be NULL. */
 	void (*draw)(const RdState *state, int primitive, RdHandle mesh, const RdVertex *vertices, int vertex_count,
 			const unsigned short *indices, int index_count);
-	/* The back buffer's 0xRRGGBB at (x, y), top-left origin, before present; -1 on failure. */
-	int (*read_pixel)(int x, int y);
+	/* Copies a rectangle of the back buffer, which must be inside it, before present: rows from the
+	 * top, 3 bytes (red, green, blue) a pixel. Returns 0 on failure. */
+	int (*read_pixels)(int x, int y, int w, int h, unsigned char *rgb);
 	int (*present)(void);
 } RdBackend;
 
@@ -83,6 +84,22 @@ extern const RdBackend rd_d3d9_backend;
 extern const RdBackend rd_gl11_backend;
 extern const RdBackend rd_gl20_backend;
 extern const RdBackend rd_gles2_backend;
+
+/* Fonts (rd_font.c): glyphs rasterized by GDI, independent of the backend. */
+typedef struct RdFont RdFont;
+
+typedef struct {
+	int width, height;
+	int left, top; /* the bitmap's top-left corner from the pen: right, and up from the baseline */
+	int advance;
+	unsigned char *alpha; /* width * height, malloc'ed; NULL for an empty glyph */
+} RdGlyph;
+
+/* An installed family, or with data, a TrueType or OpenType file. weight <= 0 is the font's own. */
+RdFont *rd_font_open(const WCHAR *family, const unsigned char *data, int length, int size, int weight, int italic, char *error);
+void rd_font_close(RdFont *font);
+void rd_font_metrics(const RdFont *font, int *ascent, int *descent);
+int rd_font_glyph(RdFont *font, unsigned codepoint, RdGlyph *out);
 
 void rd_set_error(char *error, const char *format, ...);
 extern HMODULE rd_module; /* the extension's DLL */

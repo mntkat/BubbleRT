@@ -396,16 +396,16 @@ static void d3d9_draw(const RdState *s, int primitive, RdHandle mesh, const RdVe
 	}
 }
 
-static int d3d9_read_pixel(int x, int y) {
+static int d3d9_read_pixels(int x, int y, int w, int h, unsigned char *rgb) {
 	IDirect3DSurface9 *target = NULL, *copy = NULL;
 	D3DSURFACE_DESC desc;
 	D3DLOCKED_RECT rect;
-	int rgb = -1;
-	if (!ready()) return -1;
+	int ok = 0, i, j;
+	if (!ready()) return 0;
 	end();
-	if (FAILED(IDirect3DDevice9_GetRenderTarget(device, 0, &target))) return -1;
+	if (FAILED(IDirect3DDevice9_GetRenderTarget(device, 0, &target))) return 0;
 	IDirect3DSurface9_GetDesc(target, &desc);
-	if (x < 0 || y < 0 || x >= (int)desc.Width || y >= (int)desc.Height) goto done;
+	if (x < 0 || y < 0 || x + w > (int)desc.Width || y + h > (int)desc.Height) goto done;
 	if (FAILED(IDirect3DDevice9_CreateOffscreenPlainSurface(device, desc.Width, desc.Height, desc.Format,
 			D3DPOOL_SYSTEMMEM, &copy, NULL))) {
 		goto done;
@@ -414,23 +414,36 @@ static int d3d9_read_pixel(int x, int y) {
 			FAILED(IDirect3DSurface9_LockRect(copy, &rect, NULL, D3DLOCK_READONLY))) {
 		goto done;
 	}
-	{
-		const unsigned char *row = (const unsigned char *)rect.pBits + y * rect.Pitch;
-		if (desc.Format == D3DFMT_X8R8G8B8 || desc.Format == D3DFMT_A8R8G8B8) {
-			rgb = (int)(((const DWORD *)row)[x] & 0xffffff);
-		} else if (desc.Format == D3DFMT_R5G6B5) {
-			unsigned p = ((const unsigned short *)row)[x];
-			rgb = ((((p >> 11) & 31) * 255 / 31) << 16) | ((((p >> 5) & 63) * 255 / 63) << 8) | ((p & 31) * 255 / 31);
-		} else if (desc.Format == D3DFMT_X1R5G5B5 || desc.Format == D3DFMT_A1R5G5B5) {
-			unsigned p = ((const unsigned short *)row)[x];
-			rgb = ((((p >> 10) & 31) * 255 / 31) << 16) | ((((p >> 5) & 31) * 255 / 31) << 8) | ((p & 31) * 255 / 31);
+	ok = 1;
+	for (j = 0; j < h && ok; j++) {
+		const unsigned char *row = (const unsigned char *)rect.pBits + (y + j) * rect.Pitch;
+		for (i = x; i < x + w; i++, rgb += 3) {
+			if (desc.Format == D3DFMT_X8R8G8B8 || desc.Format == D3DFMT_A8R8G8B8) {
+				DWORD p = ((const DWORD *)row)[i];
+				rgb[0] = (unsigned char)(p >> 16);
+				rgb[1] = (unsigned char)(p >> 8);
+				rgb[2] = (unsigned char)p;
+			} else if (desc.Format == D3DFMT_R5G6B5) {
+				unsigned p = ((const unsigned short *)row)[i];
+				rgb[0] = (unsigned char)(((p >> 11) & 31) * 255 / 31);
+				rgb[1] = (unsigned char)(((p >> 5) & 63) * 255 / 63);
+				rgb[2] = (unsigned char)((p & 31) * 255 / 31);
+			} else if (desc.Format == D3DFMT_X1R5G5B5 || desc.Format == D3DFMT_A1R5G5B5) {
+				unsigned p = ((const unsigned short *)row)[i];
+				rgb[0] = (unsigned char)(((p >> 10) & 31) * 255 / 31);
+				rgb[1] = (unsigned char)(((p >> 5) & 31) * 255 / 31);
+				rgb[2] = (unsigned char)((p & 31) * 255 / 31);
+			} else {
+				ok = 0;
+				break;
+			}
 		}
 	}
 	IDirect3DSurface9_UnlockRect(copy);
 done:
 	if (copy) IDirect3DSurface9_Release(copy);
 	IDirect3DSurface9_Release(target);
-	return rgb;
+	return ok;
 }
 
 static int d3d9_present(void) {
@@ -447,5 +460,5 @@ static int d3d9_present(void) {
 
 const RdBackend rd_d3d9_backend = {
 	"d3d9", d3d9_open, d3d9_close, d3d9_resize, d3d9_clear, d3d9_texture_create, d3d9_texture_destroy,
-	d3d9_mesh_create, d3d9_mesh_destroy, d3d9_draw, d3d9_read_pixel, d3d9_present
+	d3d9_mesh_create, d3d9_mesh_destroy, d3d9_draw, d3d9_read_pixels, d3d9_present
 };

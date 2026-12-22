@@ -1,0 +1,13 @@
+-- Lua 5.2's bit32 module.
+local b = require("bit32")
+assert(b == bit32)
+assert(b.band(0xFF0, 0x3FC) == 0x3F0 and b.band() == 0xFFFFFFFF)
+assert(b.bor(1, 2, 8) == 11 and b.bxor(5, 1) == 4 and b.bnot(0) == 0xFFFFFFFF)
+assert(b.band(-1, 0xFFFF) == 0xFFFF and b.bor(2 ^ 32 + 5) == 5)
+assert(b.btest(4, 6) and not b.btest(1, 6))
+assert(b.lshift(1, 31) == 0x80000000 and b.lshift(1, 32) == 0 and b.lshift(8, -3) == 1)
+assert(b.rshift(0x80000000, 31) == 1 and b.rshift(1, 40) == 0)
+assert(b.arshift(0x80000000, 4) == 0xF8000000 and b.arshift(0x80000000, 40) == 0xFFFFFFFF and b.arshift(16, 2) == 4)
+assert(b.lrotate(0x80000001, 1) == 3 and b.rrotate(1, 1) == 0x80000000)
+assert(b.extract(0xABCD, 4, 8) == 0xBC and b.replace(0xABCD, 0xFF, 4, 8) == 0xAFFD)
+assert(not pcall(b.extract, 1, 30, 4))

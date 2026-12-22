@@ -1,0 +1,11 @@
+[gd_resource type="StyleBoxTexture" load_steps=2 format=3 uid="uid://cdjqy538jj8eb"]
+
+[ext_resource type="Texture2D" uid="uid://foivo4ovrb05" path="bubblert://UI/Theme/hover_button10_cyan.png" id="1_4waue"]
+
+[resource]
+texture = ExtResource("1_4waue")
+texture_margin_left = 5.0
+texture_margin_top = 5.0
+texture_margin_right = 5.0
+texture_margin_bottom = 5.0
+region_rect = Rect2(0, 0, 49, 45)

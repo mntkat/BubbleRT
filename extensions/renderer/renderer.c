@@ -1,8 +1,8 @@
 /* renderer.c - the Renderer native extension: a 2D and 3D renderer over Direct3D 9, OpenGL 2.0,
  * OpenGL ES 2.0 and OpenGL 1.1 (see rd.h for the backends).
  *
- * It registers the static class Renderer and the reference-counted RendererTexture and
- * RendererMesh. The extension owns one Win32 window. Textures and meshes keep their pixels and
+ * It registers the static class Renderer and the reference-counted RendererTexture,
+ * RendererMesh and RendererFont. The extension owns one Win32 window. Textures and meshes keep their pixels and
  * vertices, so they can be made before a window opens and survive closing it or switching
  * backends: each is uploaded to the device the first time it is drawn there.
  */
@@ -17,6 +17,9 @@
 
 #ifndef WM_MOUSEWHEEL
 #define WM_MOUSEWHEEL 0x020A
+#endif
+#ifndef WM_MOUSELEAVE
+#define WM_MOUSELEAVE 0x02A3
 #endif
 
 static FZInterfaceClassdbRegisterClass register_class;
@@ -494,12 +497,12 @@ static void return_mesh(FZVariantPtr result, RdVertex *vertices, int vertex_coun
 
 enum {
 	EV_QUIT, EV_KEY_DOWN, EV_KEY_UP, EV_TEXT, EV_MOTION, EV_BUTTON_DOWN, EV_BUTTON_UP, EV_WHEEL, EV_RESIZE,
-	EV_EXPOSE, EV_FOCUS_GAINED, EV_FOCUS_LOST
+	EV_EXPOSE, EV_FOCUS_GAINED, EV_FOCUS_LOST, EV_LEAVE
 };
 
 static const char *const event_names[] = {
 	"quit", "key_down", "key_up", "text", "mouse_motion", "mouse_down", "mouse_up", "mouse_wheel", "resize",
-	"expose", "focus_gained", "focus_lost"
+	"expose", "focus_gained", "focus_lost", "mouse_leave"
 };
 
 typedef struct {
@@ -516,6 +519,8 @@ static int mouse_x, mouse_y, buttons_down;
 static WCHAR high_surrogate;
 static const WCHAR window_class[] = L"BubbleRTRenderer";
 static int class_registered;
+static int tracking_leave;
+static HCURSOR cursor;
 
 static Event *push_event(int type) {
 	Event *e;
@@ -572,6 +577,7 @@ static void button_event(HWND hwnd, int type, int button, LPARAM lp) {
 		e->button = button;
 		e->x = (short)LOWORD(lp);
 		e->y = (short)HIWORD(lp);
+		e->mods = modifiers();
 	}
 	if (type == EV_BUTTON_DOWN) {
 		if (!buttons_down) SetCapture(hwnd);
@@ -664,7 +670,16 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 		}
 		case WM_MOUSEMOVE: {
 			int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
-			if (x == mouse_x && y == mouse_y) return 0;
+			if (!tracking_leave) {
+				TRACKMOUSEEVENT track;
+				track.cbSize = sizeof(track);
+				track.dwFlags = TME_LEAVE;
+				track.hwndTrack = hwnd;
+				track.dwHoverTime = 0;
+				tracking_leave = TrackMouseEvent(&track) != 0;
+			} else if (x == mouse_x && y == mouse_y) {
+				return 0;
+			}
 			e = push_event(EV_MOTION);
 			if (e) {
 				e->x = x;
@@ -676,6 +691,14 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 			mouse_y = y;
 			return 0;
 		}
+		case WM_MOUSELEAVE:
+			tracking_leave = 0;
+			push_event(EV_LEAVE);
+			return 0;
+		case WM_SETCURSOR:
+			if (LOWORD(lp) != HTCLIENT || !cursor) break;
+			SetCursor(cursor);
+			return TRUE;
 		case WM_LBUTTONDOWN: button_event(hwnd, EV_BUTTON_DOWN, 1, lp); return 0;
 		case WM_MBUTTONDOWN: button_event(hwnd, EV_BUTTON_DOWN, 2, lp); return 0;
 		case WM_RBUTTONDOWN: button_event(hwnd, EV_BUTTON_DOWN, 3, lp); return 0;
@@ -692,6 +715,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 				e->x = p.x;
 				e->y = p.y;
 				e->dy = (short)HIWORD(wp) / WHEEL_DELTA;
+				e->mods = modifiers();
 			}
 			return 0;
 		}
@@ -749,6 +773,7 @@ static void close_device(void) {
 	window = NULL;
 	queue_head = queue_count = 0;
 	buttons_down = 0;
+	tracking_leave = 0;
 	memset(&info, 0, sizeof(info));
 }
 
@@ -963,6 +988,7 @@ METHOD(poll_event) {
 		case EV_BUTTON_DOWN:
 		case EV_BUTTON_UP:
 			int_field(result, key, value, "button", e.button);
+			int_field(result, key, value, "mod", e.mods);
 			int_field(result, key, value, "x", e.x);
 			int_field(result, key, value, "y", e.y);
 			break;
@@ -970,6 +996,7 @@ METHOD(poll_event) {
 			int_field(result, key, value, "x", e.x);
 			int_field(result, key, value, "y", e.y);
 			int_field(result, key, value, "dy", e.dy);
+			int_field(result, key, value, "mod", e.mods);
 			break;
 		case EV_RESIZE:
 			int_field(result, key, value, "width", e.x);
@@ -978,6 +1005,90 @@ METHOD(poll_event) {
 	}
 	destroy_variant(key);
 	destroy_variant(value);
+}
+
+/* wait_events(milliseconds): returns as soon as there is an event to poll, or after the time. */
+METHOD(wait_events) {
+	FZInt ms = as_int(args[0]);
+	if (ms < 0 || ms > INT_MAX) ms = 0;
+	if (!queue_count) MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)ms, QS_ALLINPUT);
+}
+
+/* set_cursor(shape): the mouse pointer over the window, numbered as Godot's CursorShape. */
+METHOD(set_cursor) {
+	static const LPCTSTR shapes[] = {
+		IDC_ARROW, IDC_IBEAM, MAKEINTRESOURCE(32649) /* IDC_HAND */, IDC_CROSS, IDC_WAIT, IDC_APPSTARTING, IDC_ARROW,
+		IDC_ARROW, IDC_NO, IDC_SIZENS, IDC_SIZEWE, IDC_SIZENESW, IDC_SIZENWSE, IDC_SIZEALL, IDC_SIZENS, IDC_SIZEWE,
+		IDC_HELP
+	};
+	FZInt shape = as_int(args[0]);
+	POINT p;
+	if (shape < 0 || shape >= (FZInt)(sizeof(shapes) / sizeof(shapes[0]))) {
+		fail(result, "Unknown cursor shape");
+		return;
+	}
+	cursor = LoadCursor(NULL, shapes[shape]);
+	if (!cursor) cursor = LoadCursor(NULL, IDC_ARROW);
+	if (window && tracking_leave && GetCursorPos(&p)) SetCursor(cursor);
+	set_bool(result, 1);
+}
+
+METHOD(set_clipboard) {
+	int length, ok = 0;
+	char *text = copy_string(args[0], &length);
+	WCHAR *wide = text ? widen(text) : NULL;
+	if (wide) {
+		size_t bytes = (wcslen(wide) + 1) * sizeof(WCHAR);
+		HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+		if (memory) {
+			memcpy(GlobalLock(memory), wide, bytes);
+			GlobalUnlock(memory);
+			if (OpenClipboard(window)) {
+				EmptyClipboard();
+				ok = SetClipboardData(CF_UNICODETEXT, memory) != NULL;
+				CloseClipboard();
+			}
+			if (!ok) GlobalFree(memory);
+		}
+	}
+	free(wide);
+	free(text);
+	if (ok) set_bool(result, 1);
+	else fail(result, "Cannot write to the clipboard");
+}
+
+METHOD(get_clipboard) {
+	HANDLE memory;
+	set_string(result, "", 0);
+	if (!OpenClipboard(window)) return;
+	memory = GetClipboardData(CF_UNICODETEXT);
+	if (memory) {
+		const WCHAR *wide = (const WCHAR *)GlobalLock(memory);
+		int n = wide ? WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL) : 0;
+		char *text = n > 0 ? (char *)malloc((size_t)n) : NULL;
+		if (text) {
+			WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, n, NULL, NULL);
+			set_string(result, text, n - 1);
+			free(text);
+		}
+		if (wide) GlobalUnlock(memory);
+	}
+	CloseClipboard();
+}
+
+/* Whether Windows 10 and later are set to dark apps; false on older ones. */
+METHOD(is_dark_mode) {
+	HKEY key;
+	DWORD light = 1, size = sizeof(light), type = 0;
+	if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0,
+				KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
+		if (RegQueryValueExW(key, L"AppsUseLightTheme", NULL, &type, (BYTE *)&light, &size) != ERROR_SUCCESS ||
+				type != REG_DWORD) {
+			light = 1;
+		}
+		RegCloseKey(key);
+	}
+	set_bool(result, light == 0);
 }
 
 METHOD(present) {
@@ -990,7 +1101,28 @@ METHOD(get_pixel) {
 	FZInt x = as_int(args[0]), y = as_int(args[1]);
 	set_int(result, -1);
 	if (!backend) set_error("Open a window before reading pixels");
-	else if (x >= 0 && y >= 0 && x < width && y < height) set_int(result, backend->read_pixel((int)x, (int)y));
+	else if (x >= 0 && y >= 0 && x < width && y < height) {
+		unsigned char p[3];
+		if (backend->read_pixels((int)x, (int)y, 1, 1, p)) set_int(result, (p[0] << 16) | (p[1] << 8) | p[2]);
+	}
+}
+
+METHOD(read_pixels) {
+	FZInt x = as_int(args[0]), y = as_int(args[1]), w = as_int(args[2]), h = as_int(args[3]);
+	unsigned char *rgb;
+	set_string(result, "", 0);
+	if (!backend) {
+		set_error("Open a window before reading pixels");
+		return;
+	}
+	if (x < 0 || y < 0 || w <= 0 || h <= 0 || x >= width || y >= height || w > width - x || h > height - y) {
+		set_error("The rectangle to read must be inside the window");
+		return;
+	}
+	rgb = (unsigned char *)malloc((size_t)w * (size_t)h * 3);
+	if (rgb && backend->read_pixels((int)x, (int)y, (int)w, (int)h, rgb)) set_string(result, (const char *)rgb, (int)(w * h * 3));
+	else set_error("Cannot read the pixels");
+	free(rgb);
 }
 
 METHOD(get_ticks) {
@@ -1360,6 +1492,337 @@ METHOD(draw_mesh) {
 	}
 	backend->draw(&s, m->primitive, handle, NULL, 0, NULL, 0);
 	set_bool(result, 1);
+}
+
+/* ------------------------------------------------------------------ text */
+
+typedef struct {
+	unsigned codepoint;
+	int used;
+	short x, y; /* in the atlas */
+	short width, height, left, top, advance;
+	unsigned atlas_serial; /* the atlas filling the bitmap is in */
+} Glyph;
+
+/* A font at one size, with the glyphs used so far in an atlas texture (white, with coverage
+ * as alpha). A full atlas grows, up to ATLAS_MAX, and then starts over. */
+typedef struct {
+	RdFont *font;
+	int ascent, descent;
+	Texture *atlas;
+	unsigned serial;
+	int pen_x, pen_y, row_height;
+	Glyph *glyphs; /* open addressing */
+	int capacity, count;
+} Font;
+
+#define ATLAS_START 256
+#define ATLAS_MAX 2048
+
+static FZClassInstancePtr create_font_instance(void *userdata, FZObjectPtr object) {
+	return calloc(1, sizeof(Font));
+}
+
+static void free_font_instance(void *userdata, FZClassInstancePtr instance) {
+	Font *f = (Font *)instance;
+	if (!f) return;
+	free_texture_instance(NULL, f->atlas);
+	rd_font_close(f->font);
+	free(f->glyphs);
+	free(f);
+}
+
+static Font *font_arg(FZConstVariantPtr arg) {
+	FZObjectPtr object = as_object(arg);
+	Font *f = object && is_class(object, "RendererFont") ? (Font *)extension_instance(object) : NULL;
+	return f && f->font ? f : NULL;
+}
+
+static int atlas_reset(Font *f, int size) {
+	unsigned char *pixels = (unsigned char *)malloc((size_t)size * size * 4);
+	int i;
+	if (!pixels) return 0;
+	for (i = 0; i < size * size; ++i) {
+		pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 255;
+		pixels[i * 4 + 3] = 0;
+	}
+	if (!f->atlas) f->atlas = (Texture *)create_texture_instance(NULL, NULL);
+	if (!f->atlas) {
+		free(pixels);
+		return 0;
+	}
+	drop_texture_handle(f->atlas);
+	free(f->atlas->rgba);
+	f->atlas->rgba = pixels;
+	f->atlas->width = f->atlas->height = size;
+	f->pen_x = f->pen_y = 1;
+	f->row_height = 0;
+	++f->serial;
+	return 1;
+}
+
+static Glyph *glyph_slot(Font *f, unsigned codepoint) {
+	unsigned i = codepoint * 2654435761u;
+	for (i &= (unsigned)f->capacity - 1;; i = (i + 1) & ((unsigned)f->capacity - 1)) {
+		if (!f->glyphs[i].used || f->glyphs[i].codepoint == codepoint) return &f->glyphs[i];
+	}
+}
+
+static int grow_glyphs(Font *f) {
+	Glyph *old = f->glyphs;
+	int old_capacity = f->capacity, i;
+	f->capacity = old_capacity ? old_capacity * 2 : 256;
+	f->glyphs = (Glyph *)calloc((size_t)f->capacity, sizeof(Glyph));
+	if (!f->glyphs) {
+		f->glyphs = old;
+		f->capacity = old_capacity;
+		return 0;
+	}
+	for (i = 0; i < old_capacity; ++i) {
+		if (old[i].used) *glyph_slot(f, old[i].codepoint) = old[i];
+	}
+	free(old);
+	return 1;
+}
+
+/* The glyph's metrics, and with need_bitmap its place in the atlas. Sets *full, and returns
+ * NULL, when the atlas has no room left. */
+static Glyph *get_glyph(Font *f, unsigned codepoint, int need_bitmap, int *full) {
+	Glyph *g;
+	RdGlyph r;
+	int x, y;
+	if ((f->count + 1) * 4 > f->capacity * 3 && !grow_glyphs(f)) return NULL;
+	g = glyph_slot(f, codepoint);
+	if (g->used && (!need_bitmap || !g->width || g->atlas_serial == f->serial)) return g;
+	if (!rd_font_glyph(f->font, codepoint, &r)) return NULL;
+	if (!g->used) {
+		g->used = 1;
+		g->codepoint = codepoint;
+		++f->count;
+	}
+	g->width = (short)r.width;
+	g->height = (short)r.height;
+	g->left = (short)r.left;
+	g->top = (short)r.top;
+	g->advance = (short)r.advance;
+	g->atlas_serial = 0;
+	if (need_bitmap && r.alpha) {
+		int size = f->atlas->width;
+		if (f->pen_x + r.width + 1 > size) {
+			f->pen_x = 1;
+			f->pen_y += f->row_height + 1;
+			f->row_height = 0;
+		}
+		if (f->pen_y + r.height + 1 > size || r.width + 2 > size) {
+			free(r.alpha);
+			*full = 1;
+			return NULL;
+		}
+		for (y = 0; y < r.height; ++y) {
+			unsigned char *out = f->atlas->rgba + ((size_t)(f->pen_y + y) * size + f->pen_x) * 4 + 3;
+			for (x = 0; x < r.width; ++x, out += 4) *out = r.alpha[y * r.width + x];
+		}
+		g->x = (short)f->pen_x;
+		g->y = (short)f->pen_y;
+		g->atlas_serial = f->serial;
+		f->pen_x += r.width + 1;
+		if (r.height > f->row_height) f->row_height = r.height;
+		drop_texture_handle(f->atlas); /* uploaded again when next drawn */
+	}
+	free(r.alpha);
+	return g;
+}
+
+/* The next code point of UTF-8 text; bytes that are not UTF-8 give U+FFFD. */
+static unsigned next_codepoint(const char **text, const char *end) {
+	const unsigned char *p = (const unsigned char *)*text;
+	unsigned c = *p++;
+	int more = c < 0x80 ? 0 : c >= 0xC2 && c < 0xE0 ? 1 : c >= 0xE0 && c < 0xF0 ? 2 : c >= 0xF0 && c < 0xF5 ? 3 : -1;
+	if (more < 0 || more > end - (const char *)p) {
+		*text = (const char *)p;
+		return 0xFFFD;
+	}
+	if (more) c &= 0x3F >> more;
+	while (more--) {
+		if ((*p & 0xC0) != 0x80) {
+			c = 0xFFFD;
+			break;
+		}
+		c = c << 6 | (*p++ & 0x3F);
+	}
+	*text = (const char *)p;
+	return c;
+}
+
+/* load_font(font, size, weight = 0, italic = false): an installed family's name, or the bytes
+ * of a .ttf or .otf file. A weight of 0 is the font's own. */
+METHOD(load_font) {
+	FZInt size = as_int(args[1]), weight = as_int(args[2]);
+	int length, is_file;
+	char *source;
+	WCHAR *family = NULL;
+	char message[256];
+	FZObjectPtr object;
+	Font *f;
+	RdFont *font;
+	if (size < 1 || size > 512) {
+		set_error("Font sizes must be from 1 to 512");
+		return;
+	}
+	source = copy_string(args[0], &length);
+	if (!source) {
+		set_error("Cannot allocate the font");
+		return;
+	}
+	is_file = length > 12 && (!memcmp(source, "\0\1\0\0", 4) || !memcmp(source, "OTTO", 4) || !memcmp(source, "true", 4));
+	if (!is_file) family = widen(source);
+	message[0] = 0;
+	font = is_file || family ? rd_font_open(family, is_file ? (unsigned char *)source : NULL, length, (int)size,
+			(int)weight, as_bool(args[3]) ? 1 : 0, message) : NULL;
+	free(source);
+	free(family);
+	if (!font) {
+		set_error("%s", message[0] ? message : "Cannot load the font");
+		return;
+	}
+	object = instantiate("RendererFont");
+	set_object(result, object);
+	f = object ? (Font *)extension_instance(object) : NULL;
+	if (!f || !grow_glyphs(f) || !atlas_reset(f, ATLAS_START)) {
+		if (f) f->font = font;
+		else rd_font_close(font);
+		set_nil(result);
+		set_error("Cannot allocate a RendererFont");
+		return;
+	}
+	f->font = font;
+	rd_font_metrics(font, &f->ascent, &f->descent);
+}
+
+METHOD(font_ascent) {
+	Font *f = font_arg(args[0]);
+	set_int(result, f ? f->ascent : -1);
+}
+
+METHOD(font_descent) {
+	Font *f = font_arg(args[0]);
+	set_int(result, f ? f->descent : -1);
+}
+
+/* char_advance(font, codepoint): how far the pen moves for one character. */
+METHOD(char_advance) {
+	Font *f = font_arg(args[0]);
+	int full = 0;
+	Glyph *g = f ? get_glyph(f, (unsigned)as_int(args[1]), 0, &full) : NULL;
+	set_int(result, g ? g->advance : -1);
+}
+
+METHOD(text_width) {
+	Font *f = font_arg(args[0]);
+	int length, full = 0;
+	FZInt width_ = 0;
+	char *text;
+	const char *p, *end;
+	set_int(result, -1);
+	if (!f) {
+		set_error("Expected a RendererFont");
+		return;
+	}
+	text = copy_string(args[1], &length);
+	if (!text) return;
+	for (p = text, end = text + length; p < end;) {
+		Glyph *g = get_glyph(f, next_codepoint(&p, end), 0, &full);
+		if (g) width_ += g->advance;
+	}
+	free(text);
+	set_int(result, width_);
+}
+
+static RdVertex *text_vertices;
+static unsigned short *text_indices;
+static int text_capacity; /* in glyphs */
+
+/* draw_text(font, text, x, y, rgb = 0xffffff, alpha = 1, clip_x = 0, clip_y = 0, clip_width = -1,
+ * clip_height = -1): one line, with y at the baseline. A negative clip size is no clipping. */
+METHOD(draw_text) {
+	Font *f;
+	FZInt rgb;
+	float alpha, left, top_, right, bottom, pen, base;
+	RdColor c;
+	char *text;
+	const char *p, *end;
+	int length, quads = 0, full, attempt;
+	if (!need_device(result) || !rgb_arg(args[4], &rgb, result) || !alpha_arg(args[5], &alpha, result)) return;
+	f = font_arg(args[0]);
+	if (!f) {
+		fail(result, "Expected a RendererFont");
+		return;
+	}
+	text = copy_string(args[1], &length);
+	if (!text) {
+		fail(result, "Cannot allocate the text");
+		return;
+	}
+	if (length > 65536 / 4) length = 65536 / 4; /* 16-bit indices */
+	if (length > text_capacity) {
+		RdVertex *v = (RdVertex *)realloc(text_vertices, sizeof(RdVertex) * 4 * length);
+		unsigned short *n = (unsigned short *)realloc(text_indices, sizeof(unsigned short) * 6 * length);
+		if (v) text_vertices = v;
+		if (n) text_indices = n;
+		if (!v || !n) {
+			free(text);
+			fail(result, "Cannot allocate the text");
+			return;
+		}
+		text_capacity = length;
+	}
+	end = text + length;
+	/* Put every glyph in the atlas first: filling it moves them. */
+	for (attempt = 0; attempt < 6; ++attempt) {
+		full = 0;
+		for (p = text; p < end && !full;) get_glyph(f, next_codepoint(&p, end), 1, &full);
+		if (!full) break;
+		if (!atlas_reset(f, f->atlas->width < ATLAS_MAX ? f->atlas->width * 2 : ATLAS_MAX)) break;
+	}
+	c = vertex_color(rgb, alpha);
+	pen = (float)floor(as_float(args[2]) + 0.5);
+	base = (float)floor(as_float(args[3]) + 0.5);
+	left = (float)as_float(args[6]);
+	top_ = (float)as_float(args[7]);
+	right = left + (float)as_float(args[8]);
+	bottom = top_ + (float)as_float(args[9]);
+	if (as_float(args[8]) < 0 || as_float(args[9]) < 0) {
+		left = top_ = -1e9f;
+		right = bottom = 1e9f;
+	}
+	for (p = text; p < end;) {
+		Glyph *g = glyph_slot(f, next_codepoint(&p, end));
+		float x0, y0, x1, y1, u, v, k = 1.0f / f->atlas->width;
+		RdVertex *q = text_vertices + quads * 4;
+		int i;
+		if (!g->used) continue;
+		x0 = pen + g->left;
+		y0 = base - g->top;
+		x1 = x0 + g->width;
+		y1 = y0 + g->height;
+		pen += g->advance;
+		if (!g->width || g->atlas_serial != f->serial || x1 <= left || x0 >= right || y1 <= top_ || y0 >= bottom) continue;
+		u = g->x - x0; /* texture x = screen x + u */
+		v = g->y - y0;
+		if (x0 < left) x0 = left;
+		if (y0 < top_) y0 = top_;
+		if (x1 > right) x1 = right;
+		if (y1 > bottom) y1 = bottom;
+		set_vertex(&q[0], x0, y0, 0, c, (x0 + u) * k, (y0 + v) * k);
+		set_vertex(&q[1], x0, y1, 0, c, (x0 + u) * k, (y1 + v) * k);
+		set_vertex(&q[2], x1, y1, 0, c, (x1 + u) * k, (y1 + v) * k);
+		set_vertex(&q[3], x1, y0, 0, c, (x1 + u) * k, (y0 + v) * k);
+		for (i = 0; i < 6; ++i) text_indices[quads * 6 + i] = (unsigned short)(quads * 4 + quad_indices[i]);
+		++quads;
+	}
+	free(text);
+	if (quads) draw_vertices(RD_TRIANGLES, text_vertices, quads * 4, text_indices, quads * 6, f->atlas, result);
+	else set_bool(result, 1);
 }
 
 /* ------------------------------------------------------------------ meshes */
@@ -1854,6 +2317,12 @@ static void initialize(void *library, FZInitializationLevel level_) {
 		{"poll_event", poll_event, 'd', "", NULL},
 		{"present", present, 'b', "", NULL},
 		{"get_pixel", get_pixel, 'i', "ii", NULL},
+		{"read_pixels", read_pixels, 's', "iiii", NULL},
+		{"wait_events", wait_events, 'n', "i", NULL},
+		{"set_cursor", set_cursor, 'b', "i", NULL},
+		{"set_clipboard", set_clipboard, 'b', "s", NULL},
+		{"get_clipboard", get_clipboard, 's', "", NULL},
+		{"is_dark_mode", is_dark_mode, 'b', "", NULL},
 		{"get_ticks", get_ticks, 'i', "", NULL},
 		{"delay", delay, 'b', "i", NULL},
 		{"get_error", get_error, 's', "", NULL},
@@ -1881,6 +2350,12 @@ static void initialize(void *library, FZInitializationLevel level_) {
 		{"draw_texture", draw_texture, 'b', "offffif", "-1.0 -1.0 16777215 1.0"},
 		{"draw_texture_region", draw_texture_region, 'b', "offffffffif", "16777215 1.0"},
 		{"draw_mesh", draw_mesh, 'b', "o*if", "nil 16777215 1.0"},
+		{"load_font", load_font, 'o', "siib", "0 false"},
+		{"font_ascent", font_ascent, 'i', "o", NULL},
+		{"font_descent", font_descent, 'i', "o", NULL},
+		{"char_advance", char_advance, 'i', "oi", NULL},
+		{"text_width", text_width, 'i', "os", NULL},
+		{"draw_text", draw_text, 'b', "osffifffff", "16777215 1.0 0.0 0.0 -1.0 -1.0"},
 		{"create_mesh", create_mesh, 'o', "a*b", "nil false"},
 		{"mesh_cube", mesh_cube, 'o', "fi", "1.0 16777215"},
 		{"mesh_plane", mesh_plane, 'o', "fffi", "1.0 1.0 1.0 16777215"},
@@ -1913,6 +2388,9 @@ static void initialize(void *library, FZInitializationLevel level_) {
 	cls.create_instance_func = create_mesh_instance;
 	cls.free_instance_func = free_mesh_instance;
 	if (!register_class(library, "RendererMesh", "RefCounted", &cls)) return;
+	cls.create_instance_func = create_font_instance;
+	cls.free_instance_func = free_font_instance;
+	if (!register_class(library, "RendererFont", "RefCounted", &cls)) return;
 	for (i = 0; i < sizeof(methods) / sizeof(methods[0]); ++i) register_spec(library, &methods[i]);
 	for (i = 0; i < sizeof(constants) / sizeof(constants[0]); ++i) {
 		register_constant(library, "Renderer", NULL, constants[i].name, constants[i].value);
@@ -1927,6 +2405,11 @@ static void deinitialize(void *library, FZInitializationLevel level_) {
 	close_device();
 	if (class_registered) UnregisterClassW(window_class, rd_module);
 	class_registered = 0;
+	free(text_vertices);
+	free(text_indices);
+	text_vertices = NULL;
+	text_indices = NULL;
+	text_capacity = 0;
 }
 
 #define LOAD(var, type, name) do { var = (type)get_proc(name); if (!var) return 0; } while (0)

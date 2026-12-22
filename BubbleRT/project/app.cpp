@@ -4,6 +4,7 @@
 #include "../core/message_queue.h"
 #include "../core/string_utils.h"
 #include "../io/io_zip.h"
+#include "../scene/resources.h"
 #include "fizzle_host.h"
 #include "fs.h"
 
@@ -106,6 +107,9 @@ Error library_mount_all(const Ref<IoManager> &p_io, const std::vector<String> &p
 // AppHost
 
 AppHost::PackageExtensions::~PackageExtensions() {
+	// The app's themes and pictures go before the renderer that has them.
+	ThemeDB::cleanup();
+	ResourceLoader::cleanup();
 	for (size_t i = list.size(); i-- > 0;) {
 		NativeExtensionManager::unload_extension(list[i]);
 	}
@@ -141,6 +145,8 @@ Error AppHost::load(const String &p_app_path, const std::vector<String> &p_libra
 	if (err != OK) {
 		return err;
 	}
+
+	ResourceLoader::set_io(io);
 
 	// Native extensions inside the packages (not in user://, which is mounted below).
 	Array urls = io->get_path_urls();
@@ -217,7 +223,15 @@ int app_run_package(const String &p_path, const std::vector<String> &p_libraries
 	return host.run(p_args) == OK ? 0 : 1;
 }
 
+// A script on its own has the installed libraries (for the UI's themes) and the files on disk.
+static Ref<IoManager> make_file_io() {
+	Ref<IoManager> io(memnew(IoManager));
+	library_mount_all(io, std::vector<String>());
+	return io;
+}
+
 int app_run_file(const String &p_path, const std::vector<String> &p_args) {
+	ResourceLoader::set_provider(make_file_io);
 	LuaRuntime rt;
 	if (!rt.init()) {
 		return 1;

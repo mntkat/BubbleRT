@@ -185,6 +185,30 @@ local function check_backend(name)
 	near(r("get_pixel", 32, 2), 0x00ffff, 4, name .. " 2D line")
 	assert(r("fill_triangle", 0, 40, 8, 40, 0, 47, 0xff00ff))
 	near(r("get_pixel", 1, 41), 0xff00ff, 4, name .. " triangle")
+	-- A rectangle at once is the same as pixel by pixel.
+	local pixels = r("read_pixels", 0, 40, 3, 2)
+	assert(#pixels == 18, name .. " read_pixels")
+	for i = 0, 5 do
+		local a, b, c = pixels:byte(i * 3 + 1, i * 3 + 3)
+		near(r("get_pixel", i % 3, 40 + math.floor(i / 3)), a * 65536 + b * 256 + c, 0, name .. " read_pixels " .. i)
+	end
+	assert(r("read_pixels", 60, 0, 10, 1) == "")
+
+	-- Text.
+	local font = assert(r("load_font", "Tahoma", 16), r("get_error"))
+	assert(r("font_ascent", font) > 8 and r("font_descent", font) > 0)
+	assert(r("text_width", font, "ii") * 2 < r("text_width", font, "MMM") and r("text_width", font, "") == 0)
+	assert(r("clear", 0) and r("draw_text", font, "H", 2, 20, 0x00ff00), r("get_error"))
+	local lit, red = 0, 0
+	for i, g in r("read_pixels", 0, 0, 20, 24):gmatch("(.)(.).") do
+		lit = lit + (g:byte() > 128 and 1 or 0)
+		red = red + i:byte()
+	end
+	assert(lit > 15 and lit < 120 and red == 0, name .. " text: " .. lit .. " pixels")
+	assert(r("clear", 0) and r("draw_text", font, "H", 2, 20, 0x00ff00, 1, 30, 0, 10, 10))
+	assert(not r("read_pixels", 0, 0, 20, 24):find("[^%z]"), name .. " clipped text")
+	assert(r("load_font", "Tahoma", 0) == nil)
+
 	assert(r("present"))
 
 	-- Events and timing.

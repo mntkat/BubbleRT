@@ -381,17 +381,30 @@ static void gl11_draw(const RdState *s, int primitive, RdHandle mesh, const RdVe
 	else glDrawArrays(mode, 0, vertex_count);
 }
 
-static int gl_read_pixel_common(int height, int x, int y) {
-	unsigned char p[4] = {0, 0, 0, 0};
-	while (glGetError() != GL_NO_ERROR) {}
-	glReadPixels(x, height - 1 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
-	if (glGetError() != GL_NO_ERROR) return -1;
-	return (p[0] << 16) | (p[1] << 8) | p[2];
+/* OpenGL's rows of RGBA from the bottom, as rows of RGB from the top. */
+static void flip_rgba(const unsigned char *rgba, int w, int h, unsigned char *rgb) {
+	int x, y;
+	for (y = 0; y < h; y++) {
+		const unsigned char *from = rgba + (size_t)(h - 1 - y) * w * 4;
+		for (x = 0; x < w; x++, from += 4) {
+			*rgb++ = from[0];
+			*rgb++ = from[1];
+			*rgb++ = from[2];
+		}
+	}
 }
 
-static int gl11_read_pixel(int x, int y) {
+static int gl11_read_pixels(int x, int y, int w, int h, unsigned char *rgb) {
+	unsigned char *rgba = (unsigned char *)malloc((size_t)w * h * 4);
+	int ok;
+	if (!rgba) return 0;
 	glReadBuffer(GL_BACK);
-	return gl_read_pixel_common(g11.height, x, y);
+	while (glGetError() != GL_NO_ERROR) {}
+	glReadPixels(x, g11.height - y - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+	ok = glGetError() == GL_NO_ERROR;
+	if (ok) flip_rgba(rgba, w, h, rgb);
+	free(rgba);
+	return ok;
 }
 
 static int gl11_present(void) {
@@ -400,7 +413,7 @@ static int gl11_present(void) {
 
 const RdBackend rd_gl11_backend = {
 	"gl11", gl11_open, gl11_close, gl11_resize, gl_clear_common, gl11_texture_create, gl11_texture_destroy,
-	gl11_mesh_create, gl11_mesh_destroy, gl11_draw, gl11_read_pixel, gl11_present
+	gl11_mesh_create, gl11_mesh_destroy, gl11_draw, gl11_read_pixels, gl11_present
 };
 
 /* ================================================================== OpenGL 2.0 and ES 2.0 */
@@ -1009,12 +1022,16 @@ static void prog_draw(const RdState *s, int primitive, RdHandle mesh, const RdVe
 	}
 }
 
-static int prog_read_pixel(int x, int y) {
-	unsigned char p[4] = {0, 0, 0, 0};
+static int prog_read_pixels(int x, int y, int w, int h, unsigned char *rgb) {
+	unsigned char *rgba = (unsigned char *)malloc((size_t)w * h * 4);
+	int ok;
+	if (!rgba) return 0;
 	while (G.GetError() != GL_NO_ERROR) {}
-	G.ReadPixels(x, prog_height - 1 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
-	if (G.GetError() != GL_NO_ERROR) return -1;
-	return (p[0] << 16) | (p[1] << 8) | p[2];
+	G.ReadPixels(x, prog_height - y - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+	ok = G.GetError() == GL_NO_ERROR;
+	if (ok) flip_rgba(rgba, w, h, rgb);
+	free(rgba);
+	return ok;
 }
 
 static int prog_present(void) {
@@ -1024,10 +1041,10 @@ static int prog_present(void) {
 
 const RdBackend rd_gl20_backend = {
 	"gl20", gl20_open, prog_close, prog_resize, prog_clear, prog_texture_create, prog_texture_destroy,
-	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixel, prog_present
+	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixels, prog_present
 };
 
 const RdBackend rd_gles2_backend = {
 	"gles2", gles2_open, prog_close, prog_resize, prog_clear, prog_texture_create, prog_texture_destroy,
-	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixel, prog_present
+	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixels, prog_present
 };

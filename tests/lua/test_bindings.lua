@@ -42,6 +42,15 @@ eq(p.x, 4)
 eq(p.y, 6)
 eq((p * 2).x, 8)
 eq(Color.html("#ff0000").r, 1)
+-- An unboxed Variant is the value itself, in Lua and for fizzle.
+do
+	local d = Dictionary.new()
+	d:set("v", Vector2.new(5, 6))
+	d:set("c", Color.new(0, 1, 0))
+	eq(d:get("v"):asAny().y, 6)
+	eq(bubblert.toFizzle(d:get("v")).x, 5)
+	eq(bubblert.toFizzle(d:get("c")).g, 1)
+end
 
 -- NativeObject: a C++ class registered by the test program
 local n = NativeObject.new("TestNode")

@@ -41,6 +41,7 @@ set OBJ=%OUT%\obj-%MODE%
 if not exist "%OBJ%\lua" mkdir "%OBJ%\lua"
 if not exist "%OBJ%\core" mkdir "%OBJ%\core"
 if not exist "%OBJ%\script" mkdir "%OBJ%\script"
+if not exist "%OBJ%\scene" mkdir "%OBJ%\scene"
 if not exist "%OBJ%\project" mkdir "%OBJ%\project"
 if not exist "%OBJ%\io" mkdir "%OBJ%\io"
 if not exist "%OBJ%\extension" mkdir "%OBJ%\extension"
@@ -68,6 +69,9 @@ if not exist "%OBJ%\io\io_manager.obj" exit /b 1
 echo Compiling extension...
 cl %CFLAGS% /Fo"%OBJ%\extension\\" "%SRC%\extension\*.cpp" | findstr /V /R /C:"^[a-zA-Z_0-9]*\.cpp$"
 if not exist "%OBJ%\extension\native_extension.obj" exit /b 1
+echo Compiling scene...
+cl %CFLAGS% /Fo"%OBJ%\scene\\" "%SRC%\scene\*.cpp" | findstr /V /R /C:"^[a-zA-Z_0-9]*\.cpp$"
+if not exist "%OBJ%\scene\widgets.obj" exit /b 1
 echo Compiling project...
 cl %CFLAGS% /Fo"%OBJ%\project\\" "%SRC%\project\*.cpp" | findstr /V /R /C:"^[a-zA-Z_0-9]*\.cpp$"
 if not exist "%OBJ%\project\project.obj" exit /b 1
@@ -75,15 +79,15 @@ cl %CFLAGS% /Fo"%OBJ%\main\\" "%SRC%\main.cpp" "%ROOT%tests\test_main.cpp" | fin
 if not exist "%OBJ%\main\main.obj" exit /b 1
 
 echo Linking...
-lib /nologo /out:"%OBJ%\bubblert.lib" "%OBJ%\lua\*.obj" "%OBJ%\core\*.obj" "%OBJ%\script\*.obj" "%OBJ%\io\*.obj" "%OBJ%\extension\*.obj" "%OBJ%\project\*.obj"
+lib /nologo /out:"%OBJ%\bubblert.lib" "%OBJ%\lua\*.obj" "%OBJ%\core\*.obj" "%OBJ%\script\*.obj" "%OBJ%\io\*.obj" "%OBJ%\extension\*.obj" "%OBJ%\scene\*.obj" "%OBJ%\project\*.obj"
 if errorlevel 1 exit /b 1
 link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\BubbleRT.exe" "%OBJ%\main\main.obj" "%OBJ%\bubblert.lib"
 if errorlevel 1 exit /b 1
 link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\bubblert_tests.exe" "%OBJ%\main\test_main.obj" "%OBJ%\bubblert.lib"
 if errorlevel 1 exit /b 1
 
-rem The fizzle compiler, from the fizzle repository next to this one, if it is there.
-if not exist "%OUT%\fizzle.lua" if exist "%ROOT%..\fizzle\bin\fizzle.lua" copy /y "%ROOT%..\fizzle\bin\fizzle.lua" "%OUT%\fizzle.lua" >nul
+rem The fizzle compiler, from the fizzle repository next to this one, if it is there and newer.
+if exist "%ROOT%..\fizzle\bin\fizzle.lua" xcopy /d /y "%ROOT%..\fizzle\bin\fizzle.lua" "%OUT%\" >nul
 
 rem The core fizzle library (lib\bubblert), installed where every app and build finds it.
 if not exist "%OUT%\libraries" mkdir "%OUT%\libraries"

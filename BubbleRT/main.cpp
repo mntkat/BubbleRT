@@ -14,6 +14,7 @@
 #include "io/io_manager.h"
 #include "project/app.h"
 #include "project/project.h"
+#include "scene/register_scene_types.h"
 #include "script/lua_script_types.h"
 
 #include <stdio.h>
@@ -137,10 +138,12 @@ int main(int argc, char **argv) {
 	NativeExtensionManager::initialize_extensions(FZ_INITIALIZATION_CORE);
 	register_lua_script_types();
 	register_io_types();
+	register_scene_types();
 	NativeExtensionManager::initialize_extensions(FZ_INITIALIZATION_SCRIPT);
 
 	int code = ext_ok ? dispatch((int)rest.size() - 1, &rest[0]) : 1;
 
+	unregister_scene_types();
 	NativeExtensionManager::unload_all();
 	unregister_core_types();
 	return code;

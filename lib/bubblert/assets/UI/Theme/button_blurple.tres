@@ -1,0 +1,11 @@
+[gd_resource type="StyleBoxTexture" load_steps=2 format=3 uid="uid://bgstw2b1aqj4t"]
+
+[ext_resource type="Texture2D" uid="uid://d6aeica3xm7e" path="bubblert://UI/Theme/blurple_button13.png" id="1_vredw"]
+
+[resource]
+texture = ExtResource("1_vredw")
+texture_margin_left = 5.0
+texture_margin_top = 5.0
+texture_margin_right = 5.0
+texture_margin_bottom = 5.0
+region_rect = Rect2(0, 0, 49, 45)

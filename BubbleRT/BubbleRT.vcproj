@@ -287,6 +287,14 @@
 				>
 			</File>
 			<File
+				RelativePath=".\core\node.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\core\node.h"
+				>
+			</File>
+			<File
 				RelativePath=".\core\object.cpp"
 				>
 			</File>
@@ -320,6 +328,14 @@
 			</File>
 			<File
 				RelativePath=".\core\register_core_types.h"
+				>
+			</File>
+			<File
+				RelativePath=".\core\scene_tree.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\core\scene_tree.h"
 				>
 			</File>
 			<File
@@ -358,6 +374,14 @@
 		<Filter
 			Name="script"
 			>
+			<File
+				RelativePath=".\script\lua_bit32.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\script\lua_bit32.h"
+				>
+			</File>
 			<File
 				RelativePath=".\script\lua_bind.cpp"
 				>
@@ -444,6 +468,114 @@
 			</File>
 			<File
 				RelativePath=".\extension\native_extension.h"
+				>
+			</File>
+		</Filter>
+		<Filter
+			Name="scene"
+			>
+			<File
+				RelativePath=".\scene\canvas.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\canvas.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\containers.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\containers.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\control.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\control.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\image.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\image.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\input_event.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\input_event.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\ranges.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\ranges.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\register_scene_types.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\register_scene_types.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\resources.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\resources.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\text_edit.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\text_edit.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\theme.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\ui_macros.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\widget.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\widget.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\widgets.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\widgets.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\window.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\window.h"
 				>
 			</File>
 		</Filter>

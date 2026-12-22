@@ -1,0 +1,95 @@
+// The controls of BubbleRT's UI, laid out in Gallery.bxml.
+//
+// Run with `-- --theme "Dark Red"` for one theme, `-- --backend gl11` for one backend and
+// `-- --demo` to quit by itself.
+#import "bubblert://UI.fz"
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+
+class Gallery extends Widget {
+	private var log : ItemList;
+
+	func init() : Void {
+		load("app://Gallery.bxml");
+		log = find("log");
+
+		var theme : OptionButton = find("theme");
+		foreach (var name : String in ThemeDB.getThemeNames()) theme.addItem(name);
+		theme.onItemSelected((index : Int) => {
+			ThemeDB.useTheme(theme.getItemText(index));
+			write("Theme: " + theme.getItemText(index));
+		});
+
+		var fileMenu : MenuButton = find("fileMenu");
+		fileMenu.getPopup().onIdPressed((id : Int) => {
+			if (id == 1) clear();
+			if (id == 2) getTree().quit();
+		});
+		var viewMenu : MenuButton = find("viewMenu");
+		viewMenu.getPopup().onIdPressed((id : Int) => {
+			var menu := viewMenu.getPopup();
+			var side : Control = find("side");
+			menu.setItemChecked(0, !side.visible);
+			side.visible = !side.visible;
+		});
+
+		var userName : LineEdit = find("userName");
+		var greet : Button = find("greet");
+		var hello := () => { write("Hello, " + (userName.text == "" ? "stranger" : userName.text) + "!"); };
+		greet.onPressed(hello);
+		userName.onTextSubmitted((text : String) => { hello(); });
+
+		var volume : HSlider = find("volume");
+		var progress : ProgressBar = find("progress");
+		volume.onValueChanged((value : Float) => { progress.value = value; });
+
+		var popup : PopupPanel = find("popup");
+		var open : Button = find("open");
+		open.onPressed(() => { popup.popupCentered(); });
+		var closePopup : Button = find("closePopup");
+		closePopup.onPressed(() => { popup.hide(); });
+
+		var many : VBoxContainer = find("many");
+		for (var i := 1; i <= 40; i++) {
+			var button := new Button();
+			button.text = "Button " + i;
+			var number := i;
+			button.onPressed(() => { write("Button " + number); });
+			many.addChild(button);
+		}
+		write("Ready");
+	}
+
+	func write(text : String) : Void {
+		log.select(log.addItem(text));
+		log.ensureCurrentIsVisible();
+	}
+
+	func clear() : Void {
+		var userName : LineEdit = find("userName");
+		userName.clear();
+		log.clear();
+	}
+}
+
+func option(name : String, fallback : String) : String {
+	var at := App.args.indexOf(name);
+	return at >= 0 && at + 1 < App.args.length ? App.args[at + 1] : fallback;
+}
+
+var demo := App.args.contains("--demo");
+ThemeDB.useTheme(option("--theme", "System"));
+var tree := new SceneTree();
+tree.root.title = "BubbleRT UI Gallery";
+tree.root.size = new Vector2i(800, 500);
+tree.root.renderingBackend = option("--backend", "");
+tree.root.hidden = demo;
+tree.root.addChild(new Gallery());
+if (demo) {
+	for (var i := 0; i < 5; i++) tree.process(0.016);
+	print("ui_gallery: " + tree.root.getChildCount() + " widget, " + (tree.root.isOpen() ? "open" : "not open"));
+} else {
+	tree.run();
+}

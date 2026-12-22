@@ -183,6 +183,27 @@ static void push_variant(lua_State *L, const Variant &p_value, int p_depth) {
 		case Variant::STRING_NAME:
 			lua_push_string(L, p_value.as_string());
 			return;
+		case Variant::VECTOR2:
+			lua_pushbox(L, p_value.as_vector2());
+			return;
+		case Variant::VECTOR2I:
+			lua_pushbox(L, p_value.as_vector2i());
+			return;
+		case Variant::RECT2:
+			lua_pushbox(L, p_value.as_rect2());
+			return;
+		case Variant::RECT2I:
+			lua_pushbox(L, p_value.as_rect2i());
+			return;
+		case Variant::COLOR:
+			lua_pushbox(L, p_value.as_color());
+			return;
+		case Variant::CALLABLE:
+			lua_pushbox(L, p_value.as_callable());
+			return;
+		case Variant::SIGNAL:
+			lua_pushbox(L, p_value.as_signal());
+			return;
 		case Variant::ARRAY: {
 			luaL_checkstack(L, 4, "nesting too deep");
 			if (p_depth > 100) {

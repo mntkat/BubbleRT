@@ -1,0 +1,115 @@
+// The UI library (bubblert://UI.fz) in a window that is never opened. Reports back through
+// host.lua.
+#import "bubblert://UI.fz"
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+
+var host := require("host");
+var problems : Array<String> = [];
+
+func expect(ok : Bool, what : String) {
+	if (!ok) {
+		problems.append(what);
+	}
+}
+
+class Counter extends Widget {
+	private var count : Int;
+	private var label : Label;
+
+	func init() : Void {
+		load("app://Counter.bxml");
+		count = 0;
+		label = find("count");
+		var add : Button = find("add");
+		add.onPressed(() => {
+			count++;
+			label.text = "" + count;
+		});
+	}
+}
+
+func click(window : Window, control : Control) : Void {
+	var at := control.getGlobalRect().getCenter();
+	foreach (var down : Bool in [true, false]) {
+		var event := new InputEventMouseButton();
+		event.position = at;
+		event.buttonIndex = 1;
+		event.pressed = down;
+		window.pushInput(event);
+	}
+}
+
+var tree := new SceneTree();
+var window : Window = tree.root;
+window.headless = true;
+window.size = new Vector2i(320, 240);
+var counter := new Counter();
+window.addChild(counter);
+tree.process(0.016);
+
+expect(window.size.x == 320 && counter.size.x == 320 && counter.size.y == 240, "size " + counter.size.toString());
+expect(counter.name == "counter" && window.getChildCount() == 1, "name " + counter.name);
+click(window, counter.find("add"));
+click(window, counter.find("add"));
+var label : Label = counter.find("count");
+expect(label.text == "2", "count " + label.text);
+
+// Objects come back as the right class.
+expect(counter.find("box") is VBoxContainer && label.getParent() is VBoxContainer, "wrap");
+expect(label.getChildren().length == 0 && counter.getChild(0) is VBoxContainer, "children");
+var focus : Any = window.guiGetFocusOwner();
+expect(focus is Button && focus.name == "add", "focus owner");
+var picture : TextureRect = counter.find("picture");
+expect(picture.texture != null && picture.texture.getSize().x == 3.0, "a picture relative to the file");
+
+// Signals with arguments, enumerations, optional arguments and theme overrides.
+var spin := new SpinBox();
+var seen := 0.0;
+spin.onValueChanged((value : Float) => { seen = value; });
+spin.value = 7.0;
+expect(seen == 7.0, "value_changed " + seen);
+spin.sizeFlagsHorizontal = Control.SIZE_EXPAND_FILL;
+expect(spin.sizeFlagsHorizontal == 3, "size flags");
+var got : Any = null;
+spin.onGuiInput((event : Any) => { got = event; });
+counter.addChild(spin);
+spin.position = new Vector2(0, 200);
+tree.process(0.016);
+click(window, spin);
+label.addThemeColorOverride("font_color", new Color(1, 0, 0));
+expect(label.getThemeColor("font_color").r == 1.0, "theme color");
+var popup := new PopupPanel();
+counter.addChild(popup);
+popup.popupCentered();
+expect(popup.visible, "popup");
+popup.popupCentered(new Vector2(50, 60));
+tree.process(0.016);
+expect(popup.size.y == 60.0, "popup size " + popup.size.toString());
+
+// Themes from the library.
+expect(ThemeDB.getThemeNames().contains("Dark Red") && ThemeDB.useTheme("Dark Red"), "theme names");
+expect(ThemeDB.loadNamed("Nope") == null, "missing theme");
+expect(label.getThemeFont("font").fontName == "Tahoma", "font " + label.getThemeFont("font").fontName);
+expect(counter.find("part") is Widget, "a widget in a widget");
+
+// Errors say where.
+var why := "";
+try {
+	counter.parseMarkup("<bxml>\n<body><Oops/></body></bxml>");
+} catch (e) {
+	why = "" + e;
+}
+expect(why.contains("line 2") && counter.getChildCount() == 3, "error: " + why);
+
+tree.quit();
+expect(tree.isQuitting(), "quit");
+
+if (problems.length == 0) {
+	host.done("ok");
+} else {
+	print("problems: " + problems.join(", "));
+	host.done("wrong: " + problems.join(", "));
+}
