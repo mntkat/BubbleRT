@@ -108,6 +108,10 @@ echo Building SDL 1.2 extension...
 call "%ROOT%extensions\sdl12\build.bat"
 if errorlevel 1 exit /b 1
 
+echo Building Renderer extension...
+call "%ROOT%extensions\renderer\build.bat"
+if errorlevel 1 exit /b 1
+
 echo Built %OUT%\BubbleRT.exe
 
 if /i "%1"=="test" (
@@ -117,6 +121,8 @@ if /i "%1"=="test" (
 	set "SDL_AUDIODRIVER=dummy"
 	set "BUBBLERT_EXTENSIONS=%OUT%\extensions"
 	"%OUT%\BubbleRT.exe" "%ROOT%tests\extensions\sdl12.lua"
+	if errorlevel 1 exit /b 1
+	"%OUT%\BubbleRT.exe" "%ROOT%tests\extensions\renderer.lua"
 	if errorlevel 1 exit /b 1
 )
 exit /b 0

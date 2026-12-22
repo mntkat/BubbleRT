@@ -1,0 +1,1033 @@
+/* rd_gl.c - the OpenGL backends.
+ *
+ * gl11:  OpenGL 1.1, the fixed-function pipeline with client vertex arrays. Every Windows since
+ *        95 has it, at worst as Microsoft's software renderer.
+ * gl20:  OpenGL 2.0 with GLSL 1.10 shaders and vertex buffer objects.
+ * gles2: OpenGL ES 2.0, from ANGLE's libEGL.dll and libGLESv2.dll if they are next to the
+ *        extension (or on the DLL search path), else from a driver's WGL ES2 profile
+ *        (WGL_EXT_create_context_es2_profile).
+ *
+ * gl20 and gles2 share one renderer, written to the common subset of the two APIs and called
+ * through a table of function pointers, because ES functions come from a different DLL.
+ */
+#include "rd.h"
+#include <GL/gl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef APIENTRY
+#define APIENTRY __stdcall
+#endif
+
+#define GL_CLAMP_TO_EDGE 0x812F
+#define GL_TEXTURE0 0x84C0
+#define GL_ARRAY_BUFFER 0x8892
+#define GL_ELEMENT_ARRAY_BUFFER 0x8893
+#define GL_STATIC_DRAW 0x88E4
+#define GL_FRAGMENT_SHADER 0x8B30
+#define GL_VERTEX_SHADER 0x8B31
+#define GL_COMPILE_STATUS 0x8B81
+#define GL_LINK_STATUS 0x8B82
+#define GL_INFO_LOG_LENGTH 0x8B84
+
+#define WGL_CONTEXT_MAJOR_VERSION_ARB 0x2091
+#define WGL_CONTEXT_MINOR_VERSION_ARB 0x2092
+#define WGL_CONTEXT_PROFILE_MASK_ARB 0x9126
+#define WGL_CONTEXT_ES2_PROFILE_BIT_EXT 0x0004
+
+typedef BOOL (WINAPI *PFNSWAPINTERVAL)(int interval);
+typedef HGLRC (WINAPI *PFNCREATECONTEXTATTRIBS)(HDC dc, HGLRC share, const int *attributes);
+typedef const char *(WINAPI *PFNGETEXTENSIONSSTRINGARB)(HDC dc);
+typedef const char *(WINAPI *PFNGETEXTENSIONSSTRINGEXT)(void);
+
+/* ------------------------------------------------------------------ shared WGL setup */
+
+typedef struct {
+	HWND window;
+	HDC dc;
+	HGLRC context;
+	int width, height;
+} Wgl;
+
+static int wgl_pixel_format(HDC dc, char *error) {
+	PIXELFORMATDESCRIPTOR pfd;
+	int format;
+	memset(&pfd, 0, sizeof(pfd));
+	pfd.nSize = sizeof(pfd);
+	pfd.nVersion = 1;
+	pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+	pfd.iPixelType = PFD_TYPE_RGBA;
+	pfd.cColorBits = 32;
+	pfd.cDepthBits = 24;
+	pfd.iLayerType = PFD_MAIN_PLANE;
+	format = ChoosePixelFormat(dc, &pfd);
+	if (!format || !SetPixelFormat(dc, format, &pfd)) {
+		rd_set_error(error, "No OpenGL pixel format for the window (error %lu)", GetLastError());
+		return 0;
+	}
+	return 1;
+}
+
+static void wgl_close(Wgl *w) {
+	if (w->context) {
+		wglMakeCurrent(NULL, NULL);
+		wglDeleteContext(w->context);
+	}
+	if (w->dc) ReleaseDC(w->window, w->dc);
+	memset(w, 0, sizeof(*w));
+}
+
+/* A legacy context, current on the window. */
+static int wgl_open(Wgl *w, HWND window, int width, int height, char *error) {
+	memset(w, 0, sizeof(*w));
+	w->window = window;
+	w->width = width;
+	w->height = height;
+	w->dc = GetDC(window);
+	if (!w->dc) {
+		rd_set_error(error, "No device context for the window");
+		return 0;
+	}
+	if (!wgl_pixel_format(w->dc, error)) {
+		wgl_close(w);
+		return 0;
+	}
+	w->context = wglCreateContext(w->dc);
+	if (!w->context || !wglMakeCurrent(w->dc, w->context)) {
+		rd_set_error(error, "Cannot create an OpenGL context (error %lu)", GetLastError());
+		wgl_close(w);
+		return 0;
+	}
+	return 1;
+}
+
+static void wgl_vsync(int vsync) {
+	PFNSWAPINTERVAL swap_interval = (PFNSWAPINTERVAL)wglGetProcAddress("wglSwapIntervalEXT");
+	if (swap_interval) swap_interval(vsync ? 1 : 0);
+}
+
+static int wgl_has_extension(HDC dc, const char *name) {
+	PFNGETEXTENSIONSSTRINGARB arb = (PFNGETEXTENSIONSSTRINGARB)wglGetProcAddress("wglGetExtensionsStringARB");
+	PFNGETEXTENSIONSSTRINGEXT ext = (PFNGETEXTENSIONSSTRINGEXT)wglGetProcAddress("wglGetExtensionsStringEXT");
+	const char *list = arb ? arb(dc) : ext ? ext() : NULL;
+	size_t n = strlen(name);
+	while (list && *list) {
+		const char *end = strchr(list, ' ');
+		size_t len = end ? (size_t)(end - list) : strlen(list);
+		if (len == n && !memcmp(list, name, n)) return 1;
+		if (!end) break;
+		list = end + 1;
+	}
+	return 0;
+}
+
+static void copy_string(char *dst, size_t size, const char *src) {
+	strncpy(dst, src ? src : "", size - 1);
+	dst[size - 1] = 0;
+}
+
+/* Converts vertex colors (0xAARRGGBB) to RGBA bytes, multiplied by the tint. */
+static unsigned char *scratch_colors;
+static int scratch_capacity;
+
+static const unsigned char *tinted_colors(const RdVertex *v, int count, const float tint[4]) {
+	int i, t[4];
+	if (count > scratch_capacity) {
+		unsigned char *grown = (unsigned char *)realloc(scratch_colors, (size_t)count * 4);
+		if (!grown) return NULL;
+		scratch_colors = grown;
+		scratch_capacity = count;
+	}
+	for (i = 0; i < 4; ++i) t[i] = (int)(tint[i] * 256.0f + 0.5f);
+	for (i = 0; i < count; ++i) {
+		RdColor c = v[i].color;
+		unsigned char *p = scratch_colors + i * 4;
+		p[0] = (unsigned char)((((c >> 16) & 255) * t[0]) >> 8);
+		p[1] = (unsigned char)((((c >> 8) & 255) * t[1]) >> 8);
+		p[2] = (unsigned char)(((c & 255) * t[2]) >> 8);
+		p[3] = (unsigned char)((((c >> 24) & 255) * t[3]) >> 8);
+	}
+	return scratch_colors;
+}
+
+static void free_scratch(void) {
+	free(scratch_colors);
+	scratch_colors = NULL;
+	scratch_capacity = 0;
+}
+
+static void fill_info(RdInfo *info, const GLubyte *vendor, const GLubyte *renderer, const GLubyte *version,
+		int max_texture, int npot) {
+	copy_string(info->vendor, sizeof(info->vendor), (const char *)vendor);
+	copy_string(info->renderer, sizeof(info->renderer), (const char *)renderer);
+	copy_string(info->version, sizeof(info->version), (const char *)version);
+	info->max_texture_size = max_texture > 0 ? max_texture : 256;
+	info->npot = npot;
+}
+
+/* "major.minor..." of a GL_VERSION string, past any "OpenGL ES " prefix. */
+static int gl_version_at_least(const char *version, int major, int minor) {
+	int a = 0, b = 0;
+	if (!version) return 0;
+	while (*version && (*version < '0' || *version > '9')) ++version;
+	if (sscanf(version, "%d.%d", &a, &b) < 1) return 0;
+	return a > major || (a == major && b >= minor);
+}
+
+static GLenum gl_blend_setup(int blend, GLenum *src, GLenum *dst) {
+	switch (blend) {
+		case RD_BLEND_ALPHA: *src = GL_SRC_ALPHA; *dst = GL_ONE_MINUS_SRC_ALPHA; return 1;
+		case RD_BLEND_ADD: *src = GL_SRC_ALPHA; *dst = GL_ONE; return 1;
+		case RD_BLEND_MULTIPLY: *src = GL_DST_COLOR; *dst = GL_ZERO; return 1;
+		default: return 0;
+	}
+}
+
+/* ================================================================== OpenGL 1.1 */
+
+static Wgl g11;
+
+typedef struct {
+	GLuint name;
+} Gl11Texture;
+
+typedef struct {
+	RdVertex *vertices;
+	unsigned short *indices;
+	int vertex_count, index_count;
+} Gl11Mesh;
+
+static int gl11_open(HWND window, int width, int height, int vsync, RdInfo *info, char *error) {
+	GLint max_texture = 0;
+	if (!wgl_open(&g11, window, width, height, error)) return 0;
+	wgl_vsync(vsync);
+	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
+	fill_info(info, glGetString(GL_VENDOR), glGetString(GL_RENDERER), glGetString(GL_VERSION), max_texture, 0);
+	glViewport(0, 0, width, height);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+	glEnable(GL_NORMALIZE);
+	glDepthFunc(GL_LEQUAL);
+	glFrontFace(GL_CCW);
+	glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glEnableClientState(GL_COLOR_ARRAY);
+	return 1;
+}
+
+static void gl11_close(void) {
+	wgl_close(&g11);
+	free_scratch();
+}
+
+static int gl11_resize(int width, int height) {
+	g11.width = width;
+	g11.height = height;
+	glViewport(0, 0, width, height);
+	return 1;
+}
+
+static void gl_clear_common(const float rgba[4], int color, int depth) {
+	GLbitfield mask = 0;
+	if (color) {
+		glClearColor(rgba[0], rgba[1], rgba[2], rgba[3]);
+		mask |= GL_COLOR_BUFFER_BIT;
+	}
+	if (depth) {
+		glDepthMask(GL_TRUE);
+		mask |= GL_DEPTH_BUFFER_BIT;
+	}
+	glClear(mask);
+}
+
+static void gl_texture_params(int smooth, GLint wrap) {
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+}
+
+static RdHandle gl11_texture_create(int width, int height, const unsigned char *rgba, int smooth) {
+	Gl11Texture *t = (Gl11Texture *)calloc(1, sizeof(Gl11Texture));
+	if (!t) return NULL;
+	while (glGetError() != GL_NO_ERROR) {}
+	glGenTextures(1, &t->name);
+	glBindTexture(GL_TEXTURE_2D, t->name);
+	gl_texture_params(smooth, GL_REPEAT);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+	if (glGetError() != GL_NO_ERROR) {
+		glDeleteTextures(1, &t->name);
+		free(t);
+		return NULL;
+	}
+	return t;
+}
+
+static void gl11_texture_destroy(RdHandle handle) {
+	Gl11Texture *t = (Gl11Texture *)handle;
+	if (t) {
+		if (g11.context) glDeleteTextures(1, &t->name);
+		free(t);
+	}
+}
+
+/* OpenGL 1.1 has no buffer objects: a mesh is drawn from its arrays in memory. */
+static RdHandle gl11_mesh_create(const RdVertex *vertices, int vertex_count, const unsigned short *indices,
+		int index_count) {
+	Gl11Mesh *m = (Gl11Mesh *)calloc(1, sizeof(Gl11Mesh));
+	if (!m) return NULL;
+	m->vertices = (RdVertex *)malloc(sizeof(RdVertex) * (size_t)vertex_count);
+	m->indices = index_count ? (unsigned short *)malloc(sizeof(unsigned short) * (size_t)index_count) : NULL;
+	if (!m->vertices || (index_count && !m->indices)) {
+		free(m->vertices);
+		free(m->indices);
+		free(m);
+		return NULL;
+	}
+	memcpy(m->vertices, vertices, sizeof(RdVertex) * (size_t)vertex_count);
+	if (index_count) memcpy(m->indices, indices, sizeof(unsigned short) * (size_t)index_count);
+	m->vertex_count = vertex_count;
+	m->index_count = index_count;
+	return m;
+}
+
+static void gl11_mesh_destroy(RdHandle handle) {
+	Gl11Mesh *m = (Gl11Mesh *)handle;
+	if (m) {
+		free(m->vertices);
+		free(m->indices);
+		free(m);
+	}
+}
+
+static void gl_common_state(const RdState *s) {
+	GLenum src, dst;
+	if (gl_blend_setup(s->blend, &src, &dst)) {
+		glEnable(GL_BLEND);
+		glBlendFunc(src, dst);
+	} else {
+		glDisable(GL_BLEND);
+	}
+	if (s->depth_test) glEnable(GL_DEPTH_TEST);
+	else glDisable(GL_DEPTH_TEST);
+	glDepthMask(s->depth_write ? GL_TRUE : GL_FALSE);
+	if (s->cull == RD_CULL_NONE) {
+		glDisable(GL_CULL_FACE);
+	} else {
+		glEnable(GL_CULL_FACE);
+		glCullFace(s->cull == RD_CULL_BACK ? GL_BACK : GL_FRONT);
+	}
+}
+
+static void gl11_draw(const RdState *s, int primitive, RdHandle mesh, const RdVertex *vertices, int vertex_count,
+		const unsigned short *indices, int index_count) {
+	const unsigned char *colors;
+	GLenum mode = primitive == RD_LINES ? GL_LINES : GL_TRIANGLES;
+	if (mesh) {
+		Gl11Mesh *m = (Gl11Mesh *)mesh;
+		vertices = m->vertices;
+		vertex_count = m->vertex_count;
+		indices = m->indices;
+		index_count = m->index_count;
+	}
+	colors = tinted_colors(vertices, vertex_count, s->tint);
+	if (!colors || !vertex_count) return;
+	gl_common_state(s);
+	glMatrixMode(GL_PROJECTION);
+	glLoadMatrixf(s->projection);
+	glMatrixMode(GL_MODELVIEW);
+	glLoadMatrixf(s->view);
+	if (s->lighting) {
+		/* The direction toward the light, in world space, which the view matrix carries. */
+		GLfloat position[4], diffuse[4], ambient[4], black[4] = {0, 0, 0, 1};
+		position[0] = -s->light_dir[0];
+		position[1] = -s->light_dir[1];
+		position[2] = -s->light_dir[2];
+		position[3] = 0;
+		memcpy(diffuse, s->light_color, sizeof(float) * 3);
+		diffuse[3] = 1;
+		memcpy(ambient, s->ambient, sizeof(float) * 3);
+		ambient[3] = 1;
+		glLightfv(GL_LIGHT0, GL_POSITION, position);
+		glLightfv(GL_LIGHT0, GL_DIFFUSE, diffuse);
+		glLightfv(GL_LIGHT0, GL_AMBIENT, black);
+		glLightfv(GL_LIGHT0, GL_SPECULAR, black);
+		glLightModelfv(GL_LIGHT_MODEL_AMBIENT, ambient);
+		glEnable(GL_LIGHTING);
+		glEnable(GL_LIGHT0);
+		glEnable(GL_COLOR_MATERIAL);
+		glEnableClientState(GL_NORMAL_ARRAY);
+		glNormalPointer(GL_FLOAT, sizeof(RdVertex), &vertices->nx);
+	} else {
+		glDisable(GL_LIGHTING);
+		glDisable(GL_COLOR_MATERIAL);
+		glDisableClientState(GL_NORMAL_ARRAY);
+	}
+	glMultMatrixf(s->model);
+	if (s->texture) {
+		glEnable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, ((Gl11Texture *)s->texture)->name);
+		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		glTexCoordPointer(2, GL_FLOAT, sizeof(RdVertex), &vertices->u);
+	} else {
+		glDisable(GL_TEXTURE_2D);
+		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+	}
+	glVertexPointer(3, GL_FLOAT, sizeof(RdVertex), &vertices->x);
+	glColorPointer(4, GL_UNSIGNED_BYTE, 4, colors);
+	if (indices && index_count) glDrawElements(mode, index_count, GL_UNSIGNED_SHORT, indices);
+	else glDrawArrays(mode, 0, vertex_count);
+}
+
+static int gl_read_pixel_common(int height, int x, int y) {
+	unsigned char p[4] = {0, 0, 0, 0};
+	while (glGetError() != GL_NO_ERROR) {}
+	glReadPixels(x, height - 1 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+	if (glGetError() != GL_NO_ERROR) return -1;
+	return (p[0] << 16) | (p[1] << 8) | p[2];
+}
+
+static int gl11_read_pixel(int x, int y) {
+	glReadBuffer(GL_BACK);
+	return gl_read_pixel_common(g11.height, x, y);
+}
+
+static int gl11_present(void) {
+	return SwapBuffers(g11.dc) != 0;
+}
+
+const RdBackend rd_gl11_backend = {
+	"gl11", gl11_open, gl11_close, gl11_resize, gl_clear_common, gl11_texture_create, gl11_texture_destroy,
+	gl11_mesh_create, gl11_mesh_destroy, gl11_draw, gl11_read_pixel, gl11_present
+};
+
+/* ================================================================== OpenGL 2.0 and ES 2.0 */
+
+/* The ES 2.0 subset of OpenGL 2.0, as function pointers. */
+typedef struct {
+	void (APIENTRY *Viewport)(GLint, GLint, GLsizei, GLsizei);
+	void (APIENTRY *ClearColor)(GLclampf, GLclampf, GLclampf, GLclampf);
+	void (APIENTRY *Clear)(GLbitfield);
+	void (APIENTRY *Enable)(GLenum);
+	void (APIENTRY *Disable)(GLenum);
+	void (APIENTRY *BlendFunc)(GLenum, GLenum);
+	void (APIENTRY *DepthFunc)(GLenum);
+	void (APIENTRY *DepthMask)(GLboolean);
+	void (APIENTRY *CullFace)(GLenum);
+	void (APIENTRY *FrontFace)(GLenum);
+	void (APIENTRY *PixelStorei)(GLenum, GLint);
+	void (APIENTRY *GenTextures)(GLsizei, GLuint *);
+	void (APIENTRY *DeleteTextures)(GLsizei, const GLuint *);
+	void (APIENTRY *BindTexture)(GLenum, GLuint);
+	void (APIENTRY *TexParameteri)(GLenum, GLenum, GLint);
+	void (APIENTRY *TexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+	void (APIENTRY *DrawArrays)(GLenum, GLint, GLsizei);
+	void (APIENTRY *DrawElements)(GLenum, GLsizei, GLenum, const void *);
+	void (APIENTRY *ReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+	const GLubyte *(APIENTRY *GetString)(GLenum);
+	void (APIENTRY *GetIntegerv)(GLenum, GLint *);
+	GLenum (APIENTRY *GetError)(void);
+	void (APIENTRY *ActiveTexture)(GLenum);
+	void (APIENTRY *GenBuffers)(GLsizei, GLuint *);
+	void (APIENTRY *DeleteBuffers)(GLsizei, const GLuint *);
+	void (APIENTRY *BindBuffer)(GLenum, GLuint);
+	void (APIENTRY *BufferData)(GLenum, ptrdiff_t, const void *, GLenum);
+	GLuint (APIENTRY *CreateShader)(GLenum);
+	void (APIENTRY *ShaderSource)(GLuint, GLsizei, const char *const *, const GLint *);
+	void (APIENTRY *CompileShader)(GLuint);
+	void (APIENTRY *GetShaderiv)(GLuint, GLenum, GLint *);
+	void (APIENTRY *GetShaderInfoLog)(GLuint, GLsizei, GLsizei *, char *);
+	void (APIENTRY *DeleteShader)(GLuint);
+	GLuint (APIENTRY *CreateProgram)(void);
+	void (APIENTRY *AttachShader)(GLuint, GLuint);
+	void (APIENTRY *BindAttribLocation)(GLuint, GLuint, const char *);
+	void (APIENTRY *LinkProgram)(GLuint);
+	void (APIENTRY *GetProgramiv)(GLuint, GLenum, GLint *);
+	void (APIENTRY *GetProgramInfoLog)(GLuint, GLsizei, GLsizei *, char *);
+	void (APIENTRY *UseProgram)(GLuint);
+	void (APIENTRY *DeleteProgram)(GLuint);
+	GLint (APIENTRY *GetUniformLocation)(GLuint, const char *);
+	void (APIENTRY *Uniform1i)(GLint, GLint);
+	void (APIENTRY *Uniform1f)(GLint, GLfloat);
+	void (APIENTRY *Uniform3fv)(GLint, GLsizei, const GLfloat *);
+	void (APIENTRY *Uniform4fv)(GLint, GLsizei, const GLfloat *);
+	void (APIENTRY *UniformMatrix3fv)(GLint, GLsizei, GLboolean, const GLfloat *);
+	void (APIENTRY *UniformMatrix4fv)(GLint, GLsizei, GLboolean, const GLfloat *);
+	void (APIENTRY *EnableVertexAttribArray)(GLuint);
+	void (APIENTRY *DisableVertexAttribArray)(GLuint);
+	void (APIENTRY *VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);
+} GlFuncs;
+
+static const char *const gl_func_names[] = {
+	"glViewport", "glClearColor", "glClear", "glEnable", "glDisable", "glBlendFunc", "glDepthFunc", "glDepthMask",
+	"glCullFace", "glFrontFace", "glPixelStorei", "glGenTextures", "glDeleteTextures", "glBindTexture",
+	"glTexParameteri", "glTexImage2D", "glDrawArrays", "glDrawElements", "glReadPixels", "glGetString",
+	"glGetIntegerv", "glGetError", "glActiveTexture", "glGenBuffers", "glDeleteBuffers", "glBindBuffer",
+	"glBufferData", "glCreateShader", "glShaderSource", "glCompileShader", "glGetShaderiv", "glGetShaderInfoLog",
+	"glDeleteShader", "glCreateProgram", "glAttachShader", "glBindAttribLocation", "glLinkProgram",
+	"glGetProgramiv", "glGetProgramInfoLog", "glUseProgram", "glDeleteProgram", "glGetUniformLocation",
+	"glUniform1i", "glUniform1f", "glUniform3fv", "glUniform4fv", "glUniformMatrix3fv", "glUniformMatrix4fv",
+	"glEnableVertexAttribArray", "glDisableVertexAttribArray", "glVertexAttribPointer"
+};
+
+/* EGL, declared here because the Windows SDK has no EGL headers. */
+typedef void *EGLDisplay;
+typedef void *EGLConfig;
+typedef void *EGLSurface;
+typedef void *EGLContext;
+typedef int EGLint;
+typedef unsigned int EGLBoolean;
+#define EGL_ALPHA_SIZE 0x3021
+#define EGL_BLUE_SIZE 0x3022
+#define EGL_GREEN_SIZE 0x3023
+#define EGL_RED_SIZE 0x3024
+#define EGL_DEPTH_SIZE 0x3025
+#define EGL_SURFACE_TYPE 0x3033
+#define EGL_NONE 0x3038
+#define EGL_RENDERABLE_TYPE 0x3040
+#define EGL_CONTEXT_CLIENT_VERSION 0x3098
+#define EGL_WINDOW_BIT 0x0004
+#define EGL_OPENGL_ES2_BIT 0x0004
+
+typedef struct {
+	HMODULE egl_dll, gles_dll;
+	EGLDisplay (APIENTRY *GetDisplay)(HDC);
+	EGLBoolean (APIENTRY *Initialize)(EGLDisplay, EGLint *, EGLint *);
+	EGLBoolean (APIENTRY *ChooseConfig)(EGLDisplay, const EGLint *, EGLConfig *, EGLint, EGLint *);
+	EGLSurface (APIENTRY *CreateWindowSurface)(EGLDisplay, EGLConfig, HWND, const EGLint *);
+	EGLContext (APIENTRY *CreateContext)(EGLDisplay, EGLConfig, EGLContext, const EGLint *);
+	EGLBoolean (APIENTRY *MakeCurrent)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
+	EGLBoolean (APIENTRY *SwapBuffers)(EGLDisplay, EGLSurface);
+	EGLBoolean (APIENTRY *SwapInterval)(EGLDisplay, EGLint);
+	EGLBoolean (APIENTRY *DestroySurface)(EGLDisplay, EGLSurface);
+	EGLBoolean (APIENTRY *DestroyContext)(EGLDisplay, EGLContext);
+	EGLBoolean (APIENTRY *Terminate)(EGLDisplay);
+	void *(APIENTRY *GetProcAddress)(const char *);
+	EGLint (APIENTRY *GetError)(void);
+	EGLDisplay display;
+	EGLSurface surface;
+	EGLContext context;
+} Egl;
+
+static GlFuncs G;
+static Wgl gw; /* the WGL context (gl20, or gles2 through WGL) */
+static Egl ge; /* the EGL context (gles2 through ANGLE) */
+static int using_egl, es;
+static HMODULE gl_module; /* where GL 1.1 entry points come from */
+static int prog_width, prog_height;
+
+static GLuint program;
+static GLint u_mvp, u_normal, u_tint, u_lighting, u_light_dir, u_light_color, u_ambient, u_textured, u_texture;
+enum { A_POSITION, A_NORMAL, A_COLOR, A_UV };
+
+typedef struct {
+	GLuint name;
+} ProgTexture;
+
+typedef struct {
+	GLuint vbo, ibo;
+	int vertex_count, index_count;
+} ProgMesh;
+
+static int proc_is_valid(void *p) {
+	/* Some drivers' wglGetProcAddress returns small numbers or -1 for failure. */
+	return p && p != (void *)1 && p != (void *)2 && p != (void *)3 && p != (void *)-1;
+}
+
+static int load_gl_funcs(char *error) {
+	void **slots = (void **)&G;
+	size_t i, n = sizeof(gl_func_names) / sizeof(gl_func_names[0]);
+	for (i = 0; i < n; ++i) {
+		void *p = using_egl ? ge.GetProcAddress(gl_func_names[i]) : (void *)wglGetProcAddress(gl_func_names[i]);
+		if (!proc_is_valid(p)) p = (void *)GetProcAddress(gl_module, gl_func_names[i]);
+		if (!proc_is_valid(p)) {
+			rd_set_error(error, "The OpenGL driver has no %s", gl_func_names[i]);
+			return 0;
+		}
+		slots[i] = p;
+	}
+	return 1;
+}
+
+static const char vertex_shader[] =
+	"uniform mat4 u_mvp;\n"
+	"uniform mat3 u_normal;\n"
+	"uniform vec4 u_tint;\n"
+	"uniform float u_lighting;\n"
+	"uniform vec3 u_light_dir;\n"
+	"uniform vec3 u_light_color;\n"
+	"uniform vec3 u_ambient;\n"
+	"attribute vec3 a_position;\n"
+	"attribute vec3 a_normal;\n"
+	"attribute vec4 a_color;\n"
+	"attribute vec2 a_uv;\n"
+	"varying vec4 v_color;\n"
+	"varying vec2 v_uv;\n"
+	"void main() {\n"
+	"	vec4 color = a_color.bgra * u_tint;\n" /* the bytes of 0xAARRGGBB are B, G, R, A */
+	"	if (u_lighting > 0.5) {\n"
+	"		vec3 n = normalize(u_normal * a_normal);\n"
+	"		float d = max(dot(n, -u_light_dir), 0.0);\n"
+	"		color.rgb = min(color.rgb * (u_ambient + u_light_color * d), vec3(1.0));\n"
+	"	}\n"
+	"	v_color = color;\n"
+	"	v_uv = a_uv;\n"
+	"	gl_Position = u_mvp * vec4(a_position, 1.0);\n"
+	"}\n";
+
+static const char fragment_shader[] =
+	"#ifdef GL_ES\n"
+	"precision mediump float;\n"
+	"#endif\n"
+	"uniform sampler2D u_texture;\n"
+	"uniform float u_textured;\n"
+	"varying vec4 v_color;\n"
+	"varying vec2 v_uv;\n"
+	"void main() {\n"
+	"	vec4 color = v_color;\n"
+	"	if (u_textured > 0.5) color *= texture2D(u_texture, v_uv);\n"
+	"	gl_FragColor = color;\n"
+	"}\n";
+
+static GLuint compile(GLenum type, const char *source, char *error) {
+	const char *parts[2];
+	GLint ok = 0;
+	GLuint shader = G.CreateShader(type);
+	parts[0] = es ? "#version 100\n" : "#version 110\n";
+	parts[1] = source;
+	G.ShaderSource(shader, 2, parts, NULL);
+	G.CompileShader(shader);
+	G.GetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+	if (!ok) {
+		char log[200];
+		log[0] = 0;
+		G.GetShaderInfoLog(shader, sizeof(log), NULL, log);
+		rd_set_error(error, "The %s shader did not compile: %s", type == GL_VERTEX_SHADER ? "vertex" : "fragment", log);
+		G.DeleteShader(shader);
+		return 0;
+	}
+	return shader;
+}
+
+static int build_program(char *error) {
+	GLint ok = 0;
+	GLuint vs = compile(GL_VERTEX_SHADER, vertex_shader, error), fs;
+	if (!vs) return 0;
+	fs = compile(GL_FRAGMENT_SHADER, fragment_shader, error);
+	if (!fs) {
+		G.DeleteShader(vs);
+		return 0;
+	}
+	program = G.CreateProgram();
+	G.AttachShader(program, vs);
+	G.AttachShader(program, fs);
+	G.BindAttribLocation(program, A_POSITION, "a_position");
+	G.BindAttribLocation(program, A_NORMAL, "a_normal");
+	G.BindAttribLocation(program, A_COLOR, "a_color");
+	G.BindAttribLocation(program, A_UV, "a_uv");
+	G.LinkProgram(program);
+	G.DeleteShader(vs);
+	G.DeleteShader(fs);
+	G.GetProgramiv(program, GL_LINK_STATUS, &ok);
+	if (!ok) {
+		char log[200];
+		log[0] = 0;
+		G.GetProgramInfoLog(program, sizeof(log), NULL, log);
+		rd_set_error(error, "The shader program did not link: %s", log);
+		G.DeleteProgram(program);
+		program = 0;
+		return 0;
+	}
+	u_mvp = G.GetUniformLocation(program, "u_mvp");
+	u_normal = G.GetUniformLocation(program, "u_normal");
+	u_tint = G.GetUniformLocation(program, "u_tint");
+	u_lighting = G.GetUniformLocation(program, "u_lighting");
+	u_light_dir = G.GetUniformLocation(program, "u_light_dir");
+	u_light_color = G.GetUniformLocation(program, "u_light_color");
+	u_ambient = G.GetUniformLocation(program, "u_ambient");
+	u_textured = G.GetUniformLocation(program, "u_textured");
+	u_texture = G.GetUniformLocation(program, "u_texture");
+	G.UseProgram(program);
+	G.Uniform1i(u_texture, 0);
+	return 1;
+}
+
+static void egl_close(void) {
+	if (ge.display) {
+		ge.MakeCurrent(ge.display, NULL, NULL, NULL);
+		if (ge.context) ge.DestroyContext(ge.display, ge.context);
+		if (ge.surface) ge.DestroySurface(ge.display, ge.surface);
+		ge.Terminate(ge.display);
+	}
+	if (ge.egl_dll) FreeLibrary(ge.egl_dll);
+	if (ge.gles_dll) FreeLibrary(ge.gles_dll);
+	memset(&ge, 0, sizeof(ge));
+}
+
+/* Loads a DLL from the extension's own folder first, then the usual search path. */
+static HMODULE load_beside(const char *name) {
+	char path[MAX_PATH];
+	HMODULE dll = NULL;
+	if (rd_module && GetModuleFileNameA(rd_module, path, MAX_PATH)) {
+		char *slash = strrchr(path, '\\');
+		if (slash && (size_t)(slash - path) + 1 + strlen(name) < MAX_PATH) {
+			strcpy(slash + 1, name);
+			dll = LoadLibraryA(path);
+		}
+	}
+	return dll ? dll : LoadLibraryA(name);
+}
+
+#define EGL_LOAD(field, name) do { \
+	*(FARPROC *)&ge.field = GetProcAddress(ge.egl_dll, name); \
+	if (!ge.field) { rd_set_error(error, "libEGL.dll has no %s", name); goto fail; } \
+} while (0)
+
+static int egl_open(HWND window, int vsync, char *error) {
+	static const EGLint config_attributes[] = {
+		EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, 16,
+		EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE
+	};
+	static const EGLint context_attributes[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+	EGLConfig config;
+	EGLint count = 0;
+	memset(&ge, 0, sizeof(ge));
+	ge.gles_dll = load_beside("libGLESv2.dll");
+	ge.egl_dll = ge.gles_dll ? load_beside("libEGL.dll") : NULL;
+	if (!ge.egl_dll) {
+		rd_set_error(error, "libEGL.dll and libGLESv2.dll (ANGLE) were not found");
+		goto fail;
+	}
+	EGL_LOAD(GetDisplay, "eglGetDisplay");
+	EGL_LOAD(Initialize, "eglInitialize");
+	EGL_LOAD(ChooseConfig, "eglChooseConfig");
+	EGL_LOAD(CreateWindowSurface, "eglCreateWindowSurface");
+	EGL_LOAD(CreateContext, "eglCreateContext");
+	EGL_LOAD(MakeCurrent, "eglMakeCurrent");
+	EGL_LOAD(SwapBuffers, "eglSwapBuffers");
+	EGL_LOAD(SwapInterval, "eglSwapInterval");
+	EGL_LOAD(DestroySurface, "eglDestroySurface");
+	EGL_LOAD(DestroyContext, "eglDestroyContext");
+	EGL_LOAD(Terminate, "eglTerminate");
+	EGL_LOAD(GetProcAddress, "eglGetProcAddress");
+	EGL_LOAD(GetError, "eglGetError");
+	ge.display = ge.GetDisplay(NULL); /* EGL_DEFAULT_DISPLAY */
+	if (!ge.display || !ge.Initialize(ge.display, NULL, NULL)) {
+		ge.display = NULL;
+		rd_set_error(error, "eglInitialize failed");
+		goto fail;
+	}
+	if (!ge.ChooseConfig(ge.display, config_attributes, &config, 1, &count) || count < 1) {
+		rd_set_error(error, "No EGL configuration for OpenGL ES 2.0");
+		goto fail;
+	}
+	ge.surface = ge.CreateWindowSurface(ge.display, config, window, NULL);
+	if (!ge.surface) {
+		rd_set_error(error, "eglCreateWindowSurface failed (0x%x)", ge.GetError());
+		goto fail;
+	}
+	ge.context = ge.CreateContext(ge.display, config, NULL, context_attributes);
+	if (!ge.context || !ge.MakeCurrent(ge.display, ge.surface, ge.surface, ge.context)) {
+		rd_set_error(error, "Cannot create an OpenGL ES 2.0 context (0x%x)", ge.GetError());
+		goto fail;
+	}
+	ge.SwapInterval(ge.display, vsync ? 1 : 0);
+	gl_module = ge.gles_dll;
+	return 1;
+fail:
+	egl_close();
+	return 0;
+}
+
+/* An ES 2.0 context from the desktop driver, through WGL_EXT_create_context_es2_profile. */
+static int wgl_es_open(HWND window, int width, int height, char *error) {
+	static const int attributes[] = {
+		WGL_CONTEXT_MAJOR_VERSION_ARB, 2, WGL_CONTEXT_MINOR_VERSION_ARB, 0,
+		WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_ES2_PROFILE_BIT_EXT, 0
+	};
+	PFNCREATECONTEXTATTRIBS create;
+	HGLRC es_context;
+	if (!wgl_open(&gw, window, width, height, error)) return 0;
+	create = (PFNCREATECONTEXTATTRIBS)wglGetProcAddress("wglCreateContextAttribsARB");
+	if (!proc_is_valid((void *)create) || !wgl_has_extension(gw.dc, "WGL_EXT_create_context_es2_profile")) {
+		rd_set_error(error, "The OpenGL driver has no ES 2.0 profile, and ANGLE (libEGL.dll) was not found");
+		wgl_close(&gw);
+		return 0;
+	}
+	es_context = create(gw.dc, NULL, attributes);
+	if (!es_context) {
+		rd_set_error(error, "The driver refused an OpenGL ES 2.0 context (error %lu)", GetLastError());
+		wgl_close(&gw);
+		return 0;
+	}
+	wglMakeCurrent(NULL, NULL);
+	wglDeleteContext(gw.context);
+	gw.context = es_context;
+	if (!wglMakeCurrent(gw.dc, gw.context)) {
+		rd_set_error(error, "Cannot make the OpenGL ES 2.0 context current");
+		wgl_close(&gw);
+		return 0;
+	}
+	return 1;
+}
+
+static void prog_close(void) {
+	if (program && G.DeleteProgram) G.DeleteProgram(program);
+	program = 0;
+	if (using_egl) egl_close();
+	else wgl_close(&gw);
+	memset(&G, 0, sizeof(G));
+	using_egl = 0;
+}
+
+static int prog_finish_open(int width, int height, RdInfo *info, char *error) {
+	GLint max_texture = 0;
+	const char *version;
+	if (!load_gl_funcs(error)) return 0;
+	version = (const char *)G.GetString(GL_VERSION);
+	if (!es && !gl_version_at_least(version, 2, 0)) {
+		rd_set_error(error, "OpenGL 2.0 is needed, but the driver has %s", version ? version : "an unknown version");
+		return 0;
+	}
+	if (es && (!version || strncmp(version, "OpenGL ES", 9) != 0 || !gl_version_at_least(version, 2, 0))) {
+		rd_set_error(error, "OpenGL ES 2.0 is needed, but the context is %s", version ? version : "unknown");
+		return 0;
+	}
+	if (!build_program(error)) return 0;
+	G.GetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
+	/* ES 2.0 can only repeat power-of-two textures, so the core resizes them. */
+	fill_info(info, G.GetString(GL_VENDOR), G.GetString(GL_RENDERER), (const GLubyte *)version, max_texture, !es);
+	prog_width = width;
+	prog_height = height;
+	G.Viewport(0, 0, width, height);
+	G.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	G.PixelStorei(GL_PACK_ALIGNMENT, 1);
+	G.DepthFunc(GL_LEQUAL);
+	G.FrontFace(GL_CCW);
+	G.ActiveTexture(GL_TEXTURE0);
+	G.EnableVertexAttribArray(A_POSITION);
+	G.EnableVertexAttribArray(A_NORMAL);
+	G.EnableVertexAttribArray(A_COLOR);
+	G.EnableVertexAttribArray(A_UV);
+	return 1;
+}
+
+static int gl20_open(HWND window, int width, int height, int vsync, RdInfo *info, char *error) {
+	es = 0;
+	using_egl = 0;
+	gl_module = GetModuleHandleA("opengl32.dll");
+	if (!wgl_open(&gw, window, width, height, error)) return 0;
+	wgl_vsync(vsync);
+	if (!prog_finish_open(width, height, info, error)) {
+		prog_close();
+		return 0;
+	}
+	return 1;
+}
+
+static int gles2_open(HWND window, int width, int height, int vsync, RdInfo *info, char *error) {
+	char egl_error[256];
+	es = 1;
+	egl_error[0] = 0;
+	using_egl = egl_open(window, vsync, egl_error);
+	if (!using_egl) {
+		/* A failed EGL surface may have touched the window, but no pixel format was set. */
+		gl_module = GetModuleHandleA("opengl32.dll");
+		if (!wgl_es_open(window, width, height, error)) {
+			if (strstr(egl_error, "were not found") == NULL) {
+				char wgl_error[256];
+				strcpy(wgl_error, error);
+				rd_set_error(error, "%s; %s", egl_error, wgl_error);
+			}
+			return 0;
+		}
+		wgl_vsync(vsync);
+	}
+	if (!prog_finish_open(width, height, info, error)) {
+		prog_close();
+		return 0;
+	}
+	if (using_egl) {
+		size_t n = strlen(info->renderer);
+		if (n + 8 < sizeof(info->renderer)) strcat(info->renderer, " (EGL)");
+	}
+	return 1;
+}
+
+static int prog_resize(int width, int height) {
+	prog_width = width;
+	prog_height = height;
+	G.Viewport(0, 0, width, height);
+	return 1;
+}
+
+static void prog_clear(const float rgba[4], int color, int depth) {
+	GLbitfield mask = 0;
+	if (color) {
+		G.ClearColor(rgba[0], rgba[1], rgba[2], rgba[3]);
+		mask |= GL_COLOR_BUFFER_BIT;
+	}
+	if (depth) {
+		G.DepthMask(GL_TRUE);
+		mask |= GL_DEPTH_BUFFER_BIT;
+	}
+	G.Clear(mask);
+}
+
+static RdHandle prog_texture_create(int width, int height, const unsigned char *rgba, int smooth) {
+	ProgTexture *t = (ProgTexture *)calloc(1, sizeof(ProgTexture));
+	if (!t) return NULL;
+	while (G.GetError() != GL_NO_ERROR) {}
+	G.GenTextures(1, &t->name);
+	G.BindTexture(GL_TEXTURE_2D, t->name);
+	G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
+	G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
+	G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+	G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+	G.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+	if (G.GetError() != GL_NO_ERROR) {
+		G.DeleteTextures(1, &t->name);
+		free(t);
+		return NULL;
+	}
+	return t;
+}
+
+static void prog_texture_destroy(RdHandle handle) {
+	ProgTexture *t = (ProgTexture *)handle;
+	if (t) {
+		if (G.DeleteTextures) G.DeleteTextures(1, &t->name);
+		free(t);
+	}
+}
+
+static RdHandle prog_mesh_create(const RdVertex *vertices, int vertex_count, const unsigned short *indices,
+		int index_count) {
+	ProgMesh *m = (ProgMesh *)calloc(1, sizeof(ProgMesh));
+	if (!m) return NULL;
+	while (G.GetError() != GL_NO_ERROR) {}
+	G.GenBuffers(1, &m->vbo);
+	G.BindBuffer(GL_ARRAY_BUFFER, m->vbo);
+	G.BufferData(GL_ARRAY_BUFFER, (ptrdiff_t)(sizeof(RdVertex) * vertex_count), vertices, GL_STATIC_DRAW);
+	G.BindBuffer(GL_ARRAY_BUFFER, 0);
+	if (index_count) {
+		G.GenBuffers(1, &m->ibo);
+		G.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->ibo);
+		G.BufferData(GL_ELEMENT_ARRAY_BUFFER, (ptrdiff_t)(sizeof(unsigned short) * index_count), indices, GL_STATIC_DRAW);
+		G.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	}
+	m->vertex_count = vertex_count;
+	m->index_count = index_count;
+	if (G.GetError() != GL_NO_ERROR) {
+		G.DeleteBuffers(1, &m->vbo);
+		if (m->ibo) G.DeleteBuffers(1, &m->ibo);
+		free(m);
+		return NULL;
+	}
+	return m;
+}
+
+static void prog_mesh_destroy(RdHandle handle) {
+	ProgMesh *m = (ProgMesh *)handle;
+	if (m) {
+		if (G.DeleteBuffers) {
+			G.DeleteBuffers(1, &m->vbo);
+			if (m->ibo) G.DeleteBuffers(1, &m->ibo);
+		}
+		free(m);
+	}
+}
+
+static void multiply4(float *out, const float *a, const float *b) {
+	int r, c, k;
+	for (c = 0; c < 4; ++c) {
+		for (r = 0; r < 4; ++r) {
+			float sum = 0;
+			for (k = 0; k < 4; ++k) sum += a[k * 4 + r] * b[c * 4 + k];
+			out[c * 4 + r] = sum;
+		}
+	}
+}
+
+static void prog_draw(const RdState *s, int primitive, RdHandle mesh, const RdVertex *vertices, int vertex_count,
+		const unsigned short *indices, int index_count) {
+	GLenum src, dst, mode = primitive == RD_LINES ? GL_LINES : GL_TRIANGLES;
+	float pv[16], mvp[16];
+	const char *base;
+	if (gl_blend_setup(s->blend, &src, &dst)) {
+		G.Enable(GL_BLEND);
+		G.BlendFunc(src, dst);
+	} else {
+		G.Disable(GL_BLEND);
+	}
+	if (s->depth_test) G.Enable(GL_DEPTH_TEST);
+	else G.Disable(GL_DEPTH_TEST);
+	G.DepthMask(s->depth_write ? GL_TRUE : GL_FALSE);
+	if (s->cull == RD_CULL_NONE) {
+		G.Disable(GL_CULL_FACE);
+	} else {
+		G.Enable(GL_CULL_FACE);
+		G.CullFace(s->cull == RD_CULL_BACK ? GL_BACK : GL_FRONT);
+	}
+	multiply4(pv, s->projection, s->view);
+	multiply4(mvp, pv, s->model);
+	G.UniformMatrix4fv(u_mvp, 1, GL_FALSE, mvp);
+	G.UniformMatrix3fv(u_normal, 1, GL_FALSE, s->normal);
+	G.Uniform4fv(u_tint, 1, s->tint);
+	G.Uniform1f(u_lighting, s->lighting ? 1.0f : 0.0f);
+	G.Uniform3fv(u_light_dir, 1, s->light_dir);
+	G.Uniform3fv(u_light_color, 1, s->light_color);
+	G.Uniform3fv(u_ambient, 1, s->ambient);
+	G.Uniform1f(u_textured, s->texture ? 1.0f : 0.0f);
+	if (s->texture) G.BindTexture(GL_TEXTURE_2D, ((ProgTexture *)s->texture)->name);
+	if (mesh) {
+		ProgMesh *m = (ProgMesh *)mesh;
+		G.BindBuffer(GL_ARRAY_BUFFER, m->vbo);
+		base = NULL;
+		vertex_count = m->vertex_count;
+		index_count = m->index_count;
+		if (m->ibo) G.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->ibo);
+		indices = NULL;
+	} else {
+		base = (const char *)vertices;
+	}
+	G.VertexAttribPointer(A_POSITION, 3, GL_FLOAT, GL_FALSE, sizeof(RdVertex), base);
+	G.VertexAttribPointer(A_NORMAL, 3, GL_FLOAT, GL_FALSE, sizeof(RdVertex), base + 12);
+	G.VertexAttribPointer(A_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(RdVertex), base + 24);
+	G.VertexAttribPointer(A_UV, 2, GL_FLOAT, GL_FALSE, sizeof(RdVertex), base + 28);
+	if (mesh) {
+		if (index_count) G.DrawElements(mode, index_count, GL_UNSIGNED_SHORT, NULL);
+		else G.DrawArrays(mode, 0, vertex_count);
+		G.BindBuffer(GL_ARRAY_BUFFER, 0);
+		G.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	} else if (indices && index_count) {
+		G.DrawElements(mode, index_count, GL_UNSIGNED_SHORT, indices);
+	} else {
+		G.DrawArrays(mode, 0, vertex_count);
+	}
+}
+
+static int prog_read_pixel(int x, int y) {
+	unsigned char p[4] = {0, 0, 0, 0};
+	while (G.GetError() != GL_NO_ERROR) {}
+	G.ReadPixels(x, prog_height - 1 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+	if (G.GetError() != GL_NO_ERROR) return -1;
+	return (p[0] << 16) | (p[1] << 8) | p[2];
+}
+
+static int prog_present(void) {
+	if (using_egl) return ge.SwapBuffers(ge.display, ge.surface) != 0;
+	return SwapBuffers(gw.dc) != 0;
+}
+
+const RdBackend rd_gl20_backend = {
+	"gl20", gl20_open, prog_close, prog_resize, prog_clear, prog_texture_create, prog_texture_destroy,
+	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixel, prog_present
+};
+
+const RdBackend rd_gles2_backend = {
+	"gles2", gles2_open, prog_close, prog_resize, prog_clear, prog_texture_create, prog_texture_destroy,
+	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixel, prog_present
+};

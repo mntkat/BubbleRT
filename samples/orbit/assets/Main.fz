@@ -1,0 +1,142 @@
+// A lit 3D scene with a 2D overlay, drawn by the Renderer extension.
+//
+//   1 2 3 4       switch to Direct3D 9, OpenGL 2.0, OpenGL ES 2.0 or OpenGL 1.1
+//   arrow keys    orbit the camera; mouse wheel zooms
+//   space         pause
+//   escape        quit
+//
+// Run with `-- --backend gl11` to start on one backend, `-- --demo` to quit by itself.
+#import "bubblert://BubbleRT.fz"
+
+using BubbleRT;
+
+var LuaMath : Any = require("math");
+var LuaString : Any = require("string");
+var WIDTH := 640;
+var HEIGHT := 400;
+var BACKENDS := ["d3d9", "gl20", "gles2", "gl11"];
+
+// A two-color checkerboard, 8 squares across, as RGBA bytes.
+func checkerboard(size : Int, a : Int, b : Int) : RendererTexture {
+	var square := size / 8;
+	var pa : String = LuaString.rep(pixel(a), square);
+	var pb : String = LuaString.rep(pixel(b), square);
+	var rowA : String = LuaString.rep(pa + pb, 4);
+	var rowB : String = LuaString.rep(pb + pa, 4);
+	var band : String = LuaString.rep(rowA, square) + LuaString.rep(rowB, square);
+	return Renderer.createTexture(size, size, LuaString.rep(band, 4));
+}
+
+func pixel(rgb : Int) : String {
+	return LuaString.char(Int(rgb / 65536) % 256, Int(rgb / 256) % 256, rgb % 256, 255);
+}
+
+var args := App.args;
+var demo := args.contains("--demo");
+var backend := "auto";
+var at := args.indexOf("--backend");
+if (at >= 0 && at + 1 < args.length) backend = args[at + 1];
+
+// Textures and meshes live in the engine, so they outlast switching backends.
+var crate := checkerboard(64, 0xd08040, 0x804020);
+var grass := checkerboard(64, 0x3c8c3c, 0x2f6f2f);
+var cube := Renderer.meshCube(1.0);
+var ball := Renderer.meshSphere(0.35, 24, 16, 0x80c0ff);
+var ground := Renderer.meshPlane(12.0, 12.0, 6.0);
+
+func open(name : String) : Void {
+	Renderer.openWindow(WIDTH, HEIGHT, "Orbit", name, Renderer.FLAG_VSYNC + Renderer.FLAG_RESIZABLE);
+	var info := Renderer.getInfo();
+	Renderer.setTitle("Orbit - " + Renderer.getBackend() + " - " + info["renderer"] + "  |  1-4: backend  arrows: camera  space: pause");
+}
+
+open(backend);
+var yaw := 30.0;
+var pitch := 25.0;
+var distance := 5.0;
+var angle := 0.0;
+var paused := false;
+var running := true;
+var frame := 0;
+var last := Renderer.getTicks();
+var frameMs := 16.0;
+while (running) {
+	var event := Renderer.pollEvent();
+	while (event != null) {
+		var kind := event.type;
+		if (kind == "quit") running = false;
+		if (kind == "mouse_wheel") distance = LuaMath.max(2.5, LuaMath.min(12.0, distance - event.dy * 0.5));
+		if (kind == "key_down") {
+			var key := event.key;
+			if (key == "escape") running = false;
+			if (key == "space") paused = !paused;
+			if (key == "left") yaw -= 10;
+			if (key == "right") yaw += 10;
+			if (key == "up") pitch = LuaMath.min(80.0, pitch + 5);
+			if (key == "down") pitch = LuaMath.max(5.0, pitch - 5);
+			var choice := BACKENDS.indexOf(key == "1" ? "d3d9" : key == "2" ? "gl20" : key == "3" ? "gles2" : key == "4" ? "gl11" : "");
+			if (choice >= 0) {
+				try {
+					open(BACKENDS[choice]);
+				} catch (e) {
+					print("Cannot switch: " + e);
+					open("auto");
+				}
+			}
+		}
+		event = Renderer.pollEvent();
+	}
+	if (!running) break;
+	if (demo) {
+		if (frame == 180) break;
+		frame++;
+	}
+	var now := Renderer.getTicks();
+	var dt := (now - last) / 1000.0;
+	if (dt > 0.1) dt = 0.1;
+	frameMs = frameMs * 0.9 + (now - last) * 0.1;
+	last = now;
+	if (!paused) angle += dt * 60;
+
+	// 3D: the camera orbits the origin.
+	var y := yaw * 3.14159 / 180;
+	var p := pitch * 3.14159 / 180;
+	Renderer.begin3d(60.0, 0.1, 100.0);
+	Renderer.lookAt(LuaMath.sin(y) * LuaMath.cos(p) * distance, LuaMath.sin(p) * distance,
+		LuaMath.cos(y) * LuaMath.cos(p) * distance, 0.0, 0.5, 0.0);
+	Renderer.setLighting(true);
+	Renderer.setLight(-0.5, -1.0, -0.3, 0xfff4e0);
+	Renderer.setAmbient(0x404858);
+	Renderer.clear(0x1a2238);
+	Renderer.drawMesh(ground, grass);
+	Renderer.pushTransform();
+	Renderer.translate(0.0, 1.0, 0.0);
+	Renderer.rotate(angle, 0.3, 1.0, 0.2);
+	Renderer.drawMesh(cube, crate);
+	Renderer.popTransform();
+	for (var i := 0; i < 3; i++) {
+		var a := (angle * 1.5 + i * 120) * 3.14159 / 180;
+		Renderer.pushTransform();
+		Renderer.translate(LuaMath.cos(a) * 2.2, 1.0 + LuaMath.sin(a * 2) * 0.4, LuaMath.sin(a) * 2.2);
+		Renderer.drawMesh(ball, null, i == 0 ? 0xffffff : i == 1 ? 0xffb0b0 : 0xb0ffb0);
+		Renderer.popTransform();
+	}
+	Renderer.setLighting(false);
+	Renderer.drawLine3d(0.0, 0.01, 0.0, 1.0, 0.01, 0.0, 0xff4040);
+	Renderer.drawLine3d(0.0, 0.01, 0.0, 0.0, 1.01, 0.0, 0x40ff40);
+	Renderer.drawLine3d(0.0, 0.01, 0.0, 0.0, 0.01, 1.0, 0x4040ff);
+
+	// 2D on top: a translucent panel with the frame time as a bar, and a spinning marker.
+	Renderer.begin2d();
+	var w := Renderer.width;
+	Renderer.fillRect(10, 10, 220, 34, 0x000000, 0.5);
+	Renderer.fillRect(16, 16, LuaMath.min(208.0, frameMs * 6), 8, frameMs > 20 ? 0xff6040 : 0x60ff80);
+	Renderer.fillRect(16, 30, 208 * ((BACKENDS.indexOf(Renderer.getBackend()) + 1) / 4.0), 8, 0x80b0ff, 0.8);
+	Renderer.pushTransform();
+	Renderer.translate(w - 30, 30);
+	Renderer.rotate(angle * 2);
+	Renderer.fillTriangle(-12, 10, 12, 10, 0, -14, 0xffd040, 0.9);
+	Renderer.popTransform();
+	Renderer.present();
+}
+Renderer.closeWindow();

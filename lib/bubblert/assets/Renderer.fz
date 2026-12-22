@@ -1,0 +1,242 @@
+namespace BubbleRT;
+
+using BubbleRT.Core;
+
+// The native Renderer extension: a window drawn with Direct3D 9, OpenGL 2.0, OpenGL ES 2.0 or
+// OpenGL 1.1, in 2D and 3D. Colors are 0xRRGGBB integers, alpha is 0 to 1.
+class Renderer {
+	// openWindow flags; add them together.
+	static get FLAG_HIDDEN() : Int { return 1; }
+	static get FLAG_VSYNC() : Int { return 2; }
+	static get FLAG_RESIZABLE() : Int { return 4; }
+	static get BLEND_NONE() : Int { return 0; }
+	static get BLEND_ALPHA() : Int { return 1; }
+	static get BLEND_ADD() : Int { return 2; }
+	static get BLEND_MULTIPLY() : Int { return 3; }
+	static get CULL_NONE() : Int { return 0; }
+	static get CULL_BACK() : Int { return 1; }
+	static get CULL_FRONT() : Int { return 2; }
+
+	private static func call(method : String, ?args : Array<Any>) : Variant {
+		var result := NativeObject.callStatic("Renderer", method, Convert.toArrayList(args));
+		if (result.isNull()) throw "Renderer." + method + " is unavailable";
+		return result;
+	}
+
+	private static func command(method : String, ?args : Array<Any>) : Void {
+		if (!call(method, args).asBool()) throw "Renderer." + method + " failed: " + getError();
+	}
+
+	private static func run(method : String, ?args : Array<Any>) : Void {
+		NativeObject.callStatic("Renderer", method, Convert.toArrayList(args));
+	}
+
+	// backend: "auto" (d3d9, then gl20, then gl11, or %BUBBLERT_RENDERER%), one of
+	// getBackends(), or a comma-separated list to try in order.
+	static func openWindow(width : Int, height : Int, title : String, backend : String = "auto", flags : Int = 0) : Void {
+		command("open_window", [width, height, title, backend, flags]);
+	}
+
+	static func closeWindow() : Void { run("close_window"); }
+	static func isOpen() : Bool { return call("is_open").asBool(); }
+	static func setTitle(title : String) : Void { command("set_title", [title]); }
+
+	// The backend in use: "d3d9", "gl20", "gles2" or "gl11", or "" with no window.
+	static func getBackend() : String { return call("get_backend").asString(); }
+
+	static func getBackends() : Array<String> {
+		return Convert.toStringArray(call("get_backends").asArrayList());
+	}
+
+	// backend, vendor, renderer, version, max_texture_size and npot.
+	static func getInfo() : Dictionary<String, Any> {
+		return Convert.toFizzle(NativeObject.callStatic("Renderer", "get_info"));
+	}
+
+	static get width() : Int { return call("get_width").asInt(); }
+	static get height() : Int { return call("get_height").asInt(); }
+
+	// A null result means the queue is empty.
+	static func pollEvent() : RendererEvent {
+		var result := NativeObject.callStatic("Renderer", "poll_event");
+		if (result.isNull()) return null;
+		return new RendererEvent(result.asDictionary());
+	}
+
+	static func present() : Void { command("present"); }
+
+	// The 0xRRGGBB color drawn at (x, y) since the last present, or -1.
+	static func getPixel(x : Int, y : Int) : Int { return call("get_pixel", [x, y]).asInt(); }
+
+	// Milliseconds since an arbitrary start.
+	static func getTicks() : Int { return call("get_ticks").asInt(); }
+	static func delay(milliseconds : Int) : Void { command("delay", [milliseconds]); }
+	static func getError() : String { return call("get_error").asString(); }
+
+	// Pixel coordinates from the top-left corner, no depth test or lighting. Also resets
+	// the transform. The default after openWindow.
+	static func begin2d() : Void { command("begin_2d"); }
+
+	// A perspective camera (see lookAt) with depth testing. Also resets the transform.
+	static func begin3d(fov : Float = 60.0, near : Float = 0.1, far : Float = 1000.0) : Void {
+		command("begin_3d", [fov, near, far]);
+	}
+
+	static func lookAt(eyeX : Float, eyeY : Float, eyeZ : Float, targetX : Float, targetY : Float, targetZ : Float) : Void {
+		command("look_at", [eyeX, eyeY, eyeZ, targetX, targetY, targetZ]);
+	}
+
+	// A directional light shining along (dx, dy, dz), for 3D drawing.
+	static func setLight(dx : Float, dy : Float, dz : Float, rgb : Int = 0xffffff) : Void {
+		command("set_light", [dx, dy, dz, rgb]);
+	}
+
+	static func setAmbient(rgb : Int) : Void { command("set_ambient", [rgb]); }
+	static func setLighting(enabled : Bool) : Void { run("set_lighting", [enabled]); }
+	static func setBlendMode(mode : Int) : Void { command("set_blend_mode", [mode]); }
+	static func setCullMode(mode : Int) : Void { command("set_cull_mode", [mode]); }
+	static func setDepthTest(test : Bool, write : Bool) : Void { run("set_depth_test", [test, write]); }
+
+	// The model transform, applied to everything drawn after it, in 2D and 3D.
+	static func pushTransform() : Void { command("push_transform"); }
+	static func popTransform() : Void { command("pop_transform"); }
+	static func identity() : Void { run("identity"); }
+	static func translate(x : Float, y : Float, z : Float = 0.0) : Void { run("translate", [x, y, z]); }
+
+	// Degrees about an axis; the default axis turns 2D drawing clockwise on screen.
+	static func rotate(degrees : Float, x : Float = 0.0, y : Float = 0.0, z : Float = 1.0) : Void {
+		run("rotate", [degrees, x, y, z]);
+	}
+
+	static func scale(x : Float, y : Float, z : Float = 1.0) : Void { run("scale", [x, y, z]); }
+
+	static func clear(rgb : Int = 0) : Void { command("clear", [rgb]); }
+	static func clearDepth() : Void { command("clear_depth"); }
+
+	static func fillRect(x : Float, y : Float, width : Float, height : Float, rgb : Int, alpha : Float = 1.0) : Void {
+		command("fill_rect", [x, y, width, height, rgb, alpha]);
+	}
+
+	static func fillTriangle(x1 : Float, y1 : Float, x2 : Float, y2 : Float, x3 : Float, y3 : Float, rgb : Int, alpha : Float = 1.0) : Void {
+		command("fill_triangle", [x1, y1, x2, y2, x3, y3, rgb, alpha]);
+	}
+
+	static func drawLine(x1 : Float, y1 : Float, x2 : Float, y2 : Float, rgb : Int, alpha : Float = 1.0) : Void {
+		command("draw_line", [x1, y1, x2, y2, rgb, alpha]);
+	}
+
+	static func drawLine3d(x1 : Float, y1 : Float, z1 : Float, x2 : Float, y2 : Float, z2 : Float, rgb : Int, alpha : Float = 1.0) : Void {
+		command("draw_line_3d", [x1, y1, z1, x2, y2, z2, rgb, alpha]);
+	}
+
+	// A negative width or height is the texture's own.
+	static func drawTexture(texture : RendererTexture, x : Float, y : Float, width : Float = -1.0, height : Float = -1.0, rgb : Int = 0xffffff, alpha : Float = 1.0) : Void {
+		command("draw_texture", [texture, x, y, width, height, rgb, alpha]);
+	}
+
+	// Part of a texture (in its pixels) drawn into a rectangle.
+	static func drawTextureRegion(texture : RendererTexture, sx : Float, sy : Float, sw : Float, sh : Float, x : Float, y : Float, width : Float, height : Float, rgb : Int = 0xffffff, alpha : Float = 1.0) : Void {
+		command("draw_texture_region", [texture, sx, sy, sw, sh, x, y, width, height, rgb, alpha]);
+	}
+
+	// A null texture draws the mesh's vertex colors alone.
+	static func drawMesh(mesh : RendererMesh, ?texture : RendererTexture, rgb : Int = 0xffffff, alpha : Float = 1.0) : Void {
+		var t : Any = false;
+		if (texture != null) t = texture;
+		command("draw_mesh", [mesh, t, rgb, alpha]);
+	}
+
+	// 9 numbers per vertex: x, y, z, nx, ny, nz, u, v, rgb. Without indices, each three
+	// vertices are a triangle (each two a line, if lines).
+	static func createMesh(vertices : Array<Float>, ?indices : Array<Int>, lines : Bool = false) : RendererMesh {
+		var list : Any = false;
+		if (indices != null) list = Convert.toArrayList(indices);
+		return mesh(NativeObject.callStatic("Renderer", "create_mesh", Convert.toArrayList([Convert.toArrayList(vertices), list, lines])), "create_mesh");
+	}
+
+	static func meshCube(size : Float = 1.0, rgb : Int = 0xffffff) : RendererMesh {
+		return mesh(NativeObject.callStatic("Renderer", "mesh_cube", Convert.toArrayList([size, rgb])), "mesh_cube");
+	}
+
+	// In the XZ plane, facing up; the texture repeats uvRepeat times across it.
+	static func meshPlane(width : Float = 1.0, depth : Float = 1.0, uvRepeat : Float = 1.0, rgb : Int = 0xffffff) : RendererMesh {
+		return mesh(NativeObject.callStatic("Renderer", "mesh_plane", Convert.toArrayList([width, depth, uvRepeat, rgb])), "mesh_plane");
+	}
+
+	static func meshSphere(radius : Float = 0.5, segments : Int = 24, rings : Int = 16, rgb : Int = 0xffffff) : RendererMesh {
+		return mesh(NativeObject.callStatic("Renderer", "mesh_sphere", Convert.toArrayList([radius, segments, rings, rgb])), "mesh_sphere");
+	}
+
+	// An uncompressed Windows BMP. Pixels of transparentRgb become transparent.
+	static func loadBmp(bytes : String, transparentRgb : Int = -1, smooth : Bool = false) : RendererTexture {
+		return texture(NativeObject.callStatic("Renderer", "load_bmp", Convert.toArrayList([bytes, transparentRgb, smooth])), "load_bmp");
+	}
+
+	// width * height * 4 bytes of RGBA, top row first; "" makes it white.
+	static func createTexture(width : Int, height : Int, rgba : String = "", smooth : Bool = false) : RendererTexture {
+		return texture(NativeObject.callStatic("Renderer", "create_texture", Convert.toArrayList([width, height, rgba, smooth])), "create_texture");
+	}
+
+	static func updateTexture(texture : RendererTexture, rgba : String) : Void {
+		command("update_texture", [texture, rgba]);
+	}
+
+	private static func texture(result : Variant, method : String) : RendererTexture {
+		if (result.isNull()) throw "Renderer." + method + " failed: " + getError();
+		return new RendererTexture(result.asReference());
+	}
+
+	private static func mesh(result : Variant, method : String) : RendererMesh {
+		if (result.isNull()) throw "Renderer." + method + " failed: " + getError();
+		return new RendererMesh(result.asReference());
+	}
+}
+
+// Pixels kept by the engine and uploaded to whichever device draws them.
+class RendererTexture extends Reference {
+	constructor(source : NativeReference) {
+		super(source);
+	}
+
+	get width() : Int {
+		return NativeObject.callStatic("Renderer", "texture_width", Convert.toArrayList([this])).asInt();
+	}
+
+	get height() : Int {
+		return NativeObject.callStatic("Renderer", "texture_height", Convert.toArrayList([this])).asInt();
+	}
+}
+
+class RendererMesh extends Reference {
+	constructor(source : NativeReference) {
+		super(source);
+	}
+
+	get vertexCount() : Int {
+		return NativeObject.callStatic("Renderer", "mesh_vertex_count", Convert.toArrayList([this])).asInt();
+	}
+}
+
+// Read type first: quit, key_down, key_up, text, mouse_motion, mouse_down, mouse_up,
+// mouse_wheel, resize, expose, focus_gained or focus_lost.
+class RendererEvent {
+	private var fields : NativeDictionary;
+
+	constructor(fields : NativeDictionary) {
+		this.fields = fields;
+	}
+
+	get type() : String { return fields.get("type").asString(); }
+	get key() : String { return fields.get("key", "").asString(); }
+	get sym() : Int { return fields.get("sym", 0).asInt(); }
+	get modifiers() : Int { return fields.get("mod", 0).asInt(); }
+	get repeat() : Bool { return fields.get("repeat", false).asBool(); }
+	get text() : String { return fields.get("text", "").asString(); }
+	get x() : Int { return fields.get("x", 0).asInt(); }
+	get y() : Int { return fields.get("y", 0).asInt(); }
+	get dx() : Int { return fields.get("dx", 0).asInt(); }
+	get dy() : Int { return fields.get("dy", 0).asInt(); }
+	get button() : Int { return fields.get("button", 0).asInt(); }
+	get width() : Int { return fields.get("width", 0).asInt(); }
+	get height() : Int { return fields.get("height", 0).asInt(); }
+}

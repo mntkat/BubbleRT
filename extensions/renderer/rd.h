@@ -1,0 +1,90 @@
+/* rd.h - the interface between the Renderer extension's core (renderer.c) and its graphics
+ * backends: Direct3D 9 (rd_d3d9.c) and OpenGL 1.1, 2.0 and ES 2.0 (rd_gl.c).
+ *
+ * The core owns the window, the matrices, textures' and meshes' pixels and vertices, and all
+ * argument checking. A backend only turns that into API calls. Everything is C89, for Visual
+ * C++ 2008.
+ *
+ * Conventions:
+ * - Matrices are float[16], column-major, for column vectors (OpenGL's convention), with
+ *   clip-space z from -w to w. The Direct3D backend converts.
+ * - Texture rows are given top row first, as RGBA bytes; texture coordinate v = 0 is the top.
+ * - Colors in vertices are RdColor: 0xAARRGGBB (Direct3D's D3DCOLOR).
+ */
+#ifndef RD_H
+#define RD_H
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+typedef unsigned int RdColor;
+
+typedef struct {
+	float x, y, z;
+	float nx, ny, nz;
+	RdColor color;
+	float u, v;
+} RdVertex; /* 36 bytes: D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_DIFFUSE | D3DFVF_TEX1 */
+
+enum { RD_TRIANGLES, RD_LINES };
+enum { RD_BLEND_NONE, RD_BLEND_ALPHA, RD_BLEND_ADD, RD_BLEND_MULTIPLY };
+enum { RD_CULL_NONE, RD_CULL_BACK, RD_CULL_FRONT };
+
+/* A texture or mesh as the backend made it. The core keeps the source data, so a backend
+ * object can be made again after the window (and device) is closed and reopened. */
+typedef void *RdHandle;
+
+typedef struct {
+	float projection[16];
+	float view[16];
+	float model[16];
+	float normal[9]; /* the inverse transpose of model's upper 3x3, column-major */
+	int blend; /* RD_BLEND_* */
+	int depth_test, depth_write;
+	int cull; /* RD_CULL_*; front faces are counter-clockwise on screen */
+	int lighting;
+	float light_dir[3]; /* world space, the direction light travels, normalized */
+	float light_color[3];
+	float ambient[3];
+	float tint[4]; /* multiplies vertex colors (and the texture) */
+	RdHandle texture; /* or NULL */
+} RdState;
+
+typedef struct {
+	char vendor[128];
+	char renderer[128];
+	char version[128];
+	int max_texture_size;
+	int npot; /* textures of any size; otherwise the core resizes them to powers of two */
+} RdInfo;
+
+typedef struct RdBackend {
+	const char *name; /* "d3d9", "gl20", "gles2", "gl11" */
+	/* Makes the device for the window. On failure write a message to error (256 bytes) and
+	 * leave nothing behind; the core then destroys the window. */
+	int (*open)(HWND window, int width, int height, int vsync, RdInfo *info, char *error);
+	void (*close)(void);
+	int (*resize)(int width, int height);
+	void (*clear)(const float rgba[4], int color, int depth);
+	RdHandle (*texture_create)(int width, int height, const unsigned char *rgba, int smooth);
+	void (*texture_destroy)(RdHandle texture);
+	/* A static mesh. A backend may return its own copy of the arrays (OpenGL 1.1 does). */
+	RdHandle (*mesh_create)(const RdVertex *vertices, int vertex_count, const unsigned short *indices, int index_count);
+	void (*mesh_destroy)(RdHandle mesh);
+	/* Draws either a mesh (vertices NULL) or the given arrays. indices may be NULL. */
+	void (*draw)(const RdState *state, int primitive, RdHandle mesh, const RdVertex *vertices, int vertex_count,
+			const unsigned short *indices, int index_count);
+	/* The back buffer's 0xRRGGBB at (x, y), top-left origin, before present; -1 on failure. */
+	int (*read_pixel)(int x, int y);
+	int (*present)(void);
+} RdBackend;
+
+extern const RdBackend rd_d3d9_backend;
+extern const RdBackend rd_gl11_backend;
+extern const RdBackend rd_gl20_backend;
+extern const RdBackend rd_gles2_backend;
+
+void rd_set_error(char *error, const char *format, ...);
+extern HMODULE rd_module; /* the extension's DLL */
+
+#endif

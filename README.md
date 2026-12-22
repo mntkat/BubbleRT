@@ -2,7 +2,8 @@
 
 A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows. It is built with
 Visual C++ 2008 (C++03), uses Lua 5.1, and only needs KERNEL32.dll (subsystem 5.00, so Windows
-2000 and later). An optional native extension provides SDL 1.2 video, input and audio.
+2000 and later). Optional native extensions provide SDL 1.2 video, input and audio, and a 2D/3D renderer over
+Direct3D 9, OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1.
 
 It has six parts:
 
@@ -33,7 +34,8 @@ unwinds C++ destructors), and writes `build\BubbleRT.exe` and `build\bubblert_te
 It also builds the sample native extension (`tests\extensions\sample`) into
 `build\test_extensions` for the tests, copies the fizzle compiler (`..\fizzle\bin\fizzle.lua`) next to the exe and builds the
 core library (`lib\bubblert`) into `build\libraries\bubblert.fzl`. It builds the bundled
-SDL 1.2 sources with the Windows SDK and installs the extension in `build\extensions\sdl12`. `build.bat
+SDL 1.2 sources with the Windows SDK and installs the extension in `build\extensions\sdl12`, and
+builds the renderer extension into `build\extensions\renderer`. `build.bat
 debug` makes a debug build. You can also open `BubbleRT.sln` in Visual Studio 2008 and build
 it there: the project is a console app with the same sources and settings.
 
@@ -391,6 +393,96 @@ to the run command. Night Crossing exits after one crossing, Pocket Chime plays 
 notes, Bounce drops in eight balls, Paint draws a wave in each color without saving, and
 Synth plays the scale followed by about two seconds of the chord.
 
+## Renderer extension
+
+`extensions\renderer` registers the static class `Renderer`, plus `RendererTexture` and
+`RendererMesh`. The extension draws 2D and 3D graphics in a Win32 window it owns, through one of
+four backends:
+
+| Backend | API | Notes |
+| --- | --- | --- |
+| `d3d9` | Direct3D 9, fixed function | `d3d9.dll` is loaded when a window opens, so the extension still loads without DirectX 9. |
+| `gl20` | OpenGL 2.0, GLSL 1.10 | Uses vertex buffer objects. |
+| `gles2` | OpenGL ES 2.0, GLSL ES 1.00 | Uses ANGLE (`libEGL.dll` and `libGLESv2.dll` next to the extension's DLL or on the DLL search path), or else the driver's WGL ES2 profile. Shares its renderer with `gl20`. |
+| `gl11` | OpenGL 1.1, fixed function | Every Windows has it, at worst as Microsoft's software renderer. |
+
+`open_window(width, height, title, backend = "auto", flags = 0)` takes a backend name or a
+comma-separated list to try in order. `"auto"` tries `d3d9,gl20,gl11`, or the list in
+`%BUBBLERT_RENDERER%`. Flags are added together: `FLAG_HIDDEN` (1), `FLAG_VSYNC` (2) and
+`FLAG_RESIZABLE` (4). `get_backend()`, `get_backends()` and `get_info()` (`vendor`, `renderer`,
+`version`, `max_texture_size`, `npot`) describe the device.
+
+```lua
+local function r(method, ...) return NativeObject.callStatic("Renderer", method, { ... }):asAny() end
+assert(r("open_window", 640, 400, "Cube"), r("get_error"))
+local cube = r("mesh_cube", 1, 0x40a0ff)
+local running = true
+while running do
+    local event = r("poll_event")
+    while event do
+        if event.type == "quit" or (event.type == "key_down" and event.key == "escape") then running = false end
+        event = r("poll_event")
+    end
+    r("begin_3d", 60, 0.1, 100)
+    r("look_at", 2, 2, 3, 0, 0, 0)
+    r("clear", 0x101828)
+    r("rotate", r("get_ticks") / 20, 0, 1, 0)
+    r("draw_mesh", cube)
+    r("begin_2d")
+    r("fill_rect", 10, 10, 100, 8, 0xffffff, 0.5)
+    r("present")
+end
+r("close_window")
+```
+
+- **Modes.** `begin_2d()` is the default. It draws in pixels from the top-left corner, with no
+  depth test and no lighting. `begin_3d(fov = 60, near = 0.1, far = 1000)` gives a perspective
+  camera with depth testing, aimed with
+  `look_at(eye_x, eye_y, eye_z, target_x, target_y, target_z, up = 0, 1, 0)`. Both reset the
+  transform.
+- **Transforms.** `push_transform`, `pop_transform` (32 levels), `identity`,
+  `translate(x, y, z = 0)`, `rotate(degrees, x = 0, y = 0, z = 1)` and
+  `scale(x, y, z = 1)` apply to everything drawn after them, in both modes.
+- **Drawing.**
+  - `clear(rgb)` clears color and depth; `clear_depth()` clears depth only.
+  - `fill_rect`, `fill_triangle`, `draw_line` and `draw_line_3d` take an `0xRRGGBB` color and
+    an alpha from 0 to 1.
+  - `draw_texture(texture, x, y, width = -1, height = -1, rgb, alpha)` and
+    `draw_texture_region(texture, sx, sy, sw, sh, x, y, width, height, rgb, alpha)` draw
+    textures. The color tints them.
+  - `draw_mesh(mesh, texture = nil, rgb, alpha)` draws a mesh, optionally textured and tinted.
+- **State.** `set_blend_mode` (`BLEND_NONE`, `BLEND_ALPHA`, `BLEND_ADD`, `BLEND_MULTIPLY`),
+  `set_cull_mode` (`CULL_NONE`, `CULL_BACK`, `CULL_FRONT`; front faces are counter-clockwise)
+  and `set_depth_test(test, write = test)`.
+- **Lighting.** In 3D, meshes are lit per vertex by one directional light,
+  `set_light(dx, dy, dz, rgb)`, plus `set_ambient(rgb)`. `set_lighting(false)` turns it off.
+- **Meshes.** `mesh_cube`, `mesh_plane`, `mesh_sphere`, or
+  `create_mesh(vertices, indices = nil, lines = false)`. A custom mesh takes 9 numbers per
+  vertex (`x, y, z, nx, ny, nz, u, v, rgb`) and at most 65536 vertices.
+- **Textures.** `load_bmp(bytes, transparent_rgb = -1, smooth = false)` reads 1- to 32-bit
+  uncompressed BMPs. `create_texture(width, height, rgba = "", smooth = false)` and
+  `update_texture(texture, rgba)` take RGBA bytes, top row first. Backends that need
+  power-of-two textures (`gl11`, `gles2`, some Direct3D 9 cards) get resized copies.
+- **Resource lifetime.** Textures and meshes keep their data in the engine, so they can be made
+  before a window opens. They survive closing the window and switching backends, and are
+  uploaded again the next time they are drawn.
+- **Events.** `poll_event()` returns the same events as SDL12 (`quit`, `key_down`/`key_up` with
+  SDL-style key names, `mouse_motion`, `mouse_down`/`mouse_up`). It also returns `text`,
+  `mouse_wheel`, `resize`, `expose`, `focus_gained` and `focus_lost`.
+- **Readback and timing.** `get_pixel(x, y)` reads the frame drawn so far, before `present()`.
+  `get_ticks`, `delay` and `get_error` work as in SDL12.
+
+From fizzle, `bubblert://BubbleRT.fz` wraps the extension as `Renderer`, `RendererTexture`,
+`RendererMesh` and `RendererEvent`, with camelCase methods (`Renderer.openWindow`,
+`Renderer.drawMesh`, ...). Failed calls throw. The [Orbit](samples/orbit/assets/Main.fz) sample
+shows a lit, textured 3D scene with a 2D overlay. Press **1**–**4** to switch backends while it
+runs:
+
+```powershell
+.\build\BubbleRT.exe build samples\orbit\orbit.fzproj
+.\build\BubbleRT.exe run samples\orbit\bin\orbit.fzx -- --backend gl11
+```
+
 ## The core library (bubblert)
 
 `lib\bubblert` is BubbleRT's core library, as libsunaba's `sunaba.core` and `sunaba.io`
@@ -437,6 +529,7 @@ other `BaseObject`s):
     `moveFile`, and the directory methods.
   - `pathUrl`, `request`.
   - `IoManager` adds `register`, `registerPath`, `getPathUrls` and `getIoInterface`.
+- `Renderer.fz`: the renderer extension (see above). `SDL12.fz`: the SDL 1.2 extension.
 - `App.fz`: `App.io` (the app's IoManager), `App.name`, `App.type`, `App.args`.
 - `Core/Native.fz`: the raw Lua bindings (`Variant`, `ArrayList`, `NativeDictionary`, `Callable`,
   `Signal`, `Vector2`, `Rect2`, `Color`, `NativeObject`, ...) as foreign classes. They come from
@@ -459,7 +552,10 @@ carries its own build of the sample, and check unloading and objects that outliv
 extension. Without the DLLs, these tests are skipped.
 
 `build.bat test` also runs `tests/extensions/sdl12.lua` with SDL's dummy video and audio
-drivers to exercise the installed extension without opening a window or a sound device.
+drivers to exercise the installed extension without opening a window or a sound device. It then
+runs `tests/extensions/renderer.lua`, which draws on every backend in a hidden window and checks
+the pixels: edges, blending, texture orientation, transforms, depth, lighting and culling. Backends
+that cannot start on the machine are skipped, but at least one must run.
 
 ## Not done yet
 

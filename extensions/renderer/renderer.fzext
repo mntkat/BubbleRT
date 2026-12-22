@@ -1,0 +1,6 @@
+[configuration]
+entry_symbol = "renderer_extension_init"
+compatibility_minimum = "1.0"
+
+[libraries]
+windows = "bin/bubblert_renderer.dll"
