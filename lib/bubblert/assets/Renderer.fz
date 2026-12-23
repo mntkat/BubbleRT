@@ -9,6 +9,9 @@ class Renderer {
 	static get FLAG_HIDDEN() : Int { return 1; }
 	static get FLAG_VSYNC() : Int { return 2; }
 	static get FLAG_RESIZABLE() : Int { return 4; }
+	// For createWindow: no frame and never active, for menus; the mouse goes through it, for tooltips.
+	static get FLAG_POPUP() : Int { return 8; }
+	static get FLAG_PASS_THROUGH() : Int { return 16; }
 	static get BLEND_NONE() : Int { return 0; }
 	static get BLEND_ALPHA() : Int { return 1; }
 	static get BLEND_ADD() : Int { return 2; }
@@ -60,6 +63,10 @@ class Renderer {
 	static func getWindowPosition() : Array<Int> { return Convert.toArray(call("get_window_position").asArrayList()); }
 	// Over another window or, with 0, on its screen.
 	static func centerWindow(over : Int = 0) : Void { command("center_window", [over]); }
+	// [x, y, width, height] of the screen nearest to a point, without the taskbar.
+	static func getScreenRect(x : Int, y : Int) : Array<Int> { return Convert.toArray(call("get_screen_rect", [x, y]).asArrayList()); }
+	// Cuts the pixels of this color, drawn since the last present, out of the window.
+	static func shapeWindow(rgb : Int) : Void { command("shape_window", [rgb]); }
 	static func showWindow(shown : Bool = true) : Void { command("show_window", [shown]); }
 	// A disabled window gets no input, as under a dialog.
 	static func enableWindow(enabled : Bool) : Void { command("enable_window", [enabled]); }

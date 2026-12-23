@@ -53,7 +53,11 @@ local function check(backend)
 	-- Freed while it is drawn, then with the rest of the tree.
 	local freed = false
 	ask:connect("frame_drawn", function() if not freed then freed = true ask:free() end end)
-	child(w, "fill"):set("color", Color.new(1, 1, 0)) frame() frame()
+	-- A change is drawn in its own window only.
+	frame() frame()
+	child(w, "fill"):set("color", Color.new(1, 1, 0)) frame()
+	assert(seen.tool == 0xffff00 and not seen.root and not seen.ask and not freed, "one window drawn")
+	call(ask, "queue_redraw") frame() frame()
 	assert(freed and call(tool, "get_child_count") == 1 and not call(tool, "is_blocked"), "freed")
 	root:call("close", {})
 	assert(not r("is_open") and not call(tool, "is_open"), "all closed")
@@ -62,11 +66,123 @@ local function check(backend)
 	tree, root = nil, nil
 end
 
+-- Popups have small windows of their own, so they are whole past the edge of the window.
+local function check_popups(backend)
+	local tree = NativeReference.new("SceneTree")
+	local root = tree:get("root"):asObject()
+	root:set("hidden", true) root:set("size", Vector2i.new(220, 100)) root:set("rendering_backend", backend)
+	root:set("position", Vector2i.new(200, 200))
+	local w = NativeObject.new("Widget")
+	assert(call(w, "parse_markup", [[<bxml fullscreen="true"><body>
+		<ColorRect fullRect="true" color="#ff0000"/>
+		<OptionButton name="option" position="10, 60">
+			<menuItem label="One"/><menuItem label="Two"/><menuItem label="Three"/><menuItem label="Four"/><menuItem label="Five"/>
+		</OptionButton>
+		<PopupPanel name="popup">
+			<Control customMinimumSize="260, 180">
+				<ColorRect fullRect="true" color="#00ff00"/>
+				<Button name="b" position="200, 140" text="Go"/>
+				<Control name="last"/>
+			</Control>
+		</PopupPanel>
+	</body></bxml>]]), call(w, "get_error"))
+	root:call("add_child", { w })
+	local function frame() tree:call("process", { 0.016 }) end
+	local function mouse(x, y, down)
+		local e = NativeReference.new("InputEventMouseButton")
+		e:set("position", Vector2.new(x, y)) e:set("button_index", 1) e:set("pressed", down)
+		root:call("push_input", { e })
+	end
+	local function click(x, y) mouse(x, y, true) mouse(x, y, false) end
+	frame()
+	local popup, main, option = child(w, "popup"), r("get_window"), child(w, "option")
+	local pressed, seen, id, width = 0
+	child(w, "b"):connect("pressed", function() pressed = pressed + 1 end)
+	child(w, "last"):connect("draw", function()
+		id, width = r("get_window"), r("get_width")
+		seen = width > 250 and r("get_height") > 170 and r("get_pixel", 240, 170)
+	end)
+	popup:call("popup", { Rect2.new(100, 50, 0, 0) })
+	frame()
+	assert(id ~= main and width >= 260 and seen == 0x00ff00, backend .. " popup past the edge: " .. tostring(seen))
+	assert(get(popup, "position").x == 100 and get(popup, "position").y == 50, "popup position")
+	-- It goes along with its window.
+	local function place(window)
+		assert(r("select_window", window))
+		local p = r("get_window_position")
+		assert(r("select_window", main))
+		return p[1], p[2]
+	end
+	local x, y = place(id)
+	assert(x == 300 and y == 250, "popup at " .. x .. "," .. y)
+	root:set("position", Vector2i.new(230, 210))
+	x, y = place(id)
+	assert(x == 330 and y == 260, "popup moved to " .. x .. "," .. y)
+	-- Clicks past the window's edge, then outside the popup.
+	local at = child(w, "b"):call("get_global_rect", {}):asRect2()
+	click(at.position.x + 5, at.position.y + 5)
+	assert(pressed == 1 and get(popup, "visible"), "a click past the edge")
+	click(5, 5) frame()
+	assert(not get(popup, "visible") and not r("select_window", id), "popup closed")
+
+	-- A menu opens below its button although the window ends there.
+	click(20, 70) frame()
+	local menu = call(option, "get_popup")
+	assert(get(menu, "position").y >= 60 and get(menu, "position").y + get(menu, "size").y > 100, "menu below the edge")
+	-- At the bottom of the screen it opens above.
+	menu:call("hide", {})
+	local screen = r("get_screen_rect", 0, 0)
+	root:set("position", Vector2i.new(screen[1] + 100, screen[2] + screen[4] - 100))
+	click(20, 70) frame()
+	assert(get(menu, "position").y < 0, "menu above the button")
+	menu:call("hide", {})
+
+	-- Embedded ones are drawn in the window and stay in it.
+	root:set("embed_popups", true)
+	click(20, 70) frame()
+	assert(get(menu, "position").y >= 0, "embedded menu")
+	menu:call("hide", {})
+	popup:call("popup", { Rect2.new(100, 50, 0, 0) }) frame()
+	assert(id == main and width == 220, "embedded popup")
+	root:set("embed_popups", false) frame()
+	assert(id ~= main, "a window again")
+
+	-- So does a tooltip, wider than the window here.
+	popup:call("hide", {})
+	option:set("tooltip_text", "A tooltip that is a good deal wider than this narrow window is")
+	local function find_wide()
+		local found
+		for i = main + 1, main + 100 do
+			if r("select_window", i) and r("get_width") > 220 then found = i end
+		end
+		assert(r("select_window", main))
+		return found
+	end
+	frame()
+	assert(not find_wide(), "no tooltip yet")
+	local move = NativeReference.new("InputEventMouseMotion")
+	move:set("position", Vector2.new(20, 70))
+	root:call("push_input", { move })
+	frame() r("delay", 550) frame()
+	local tip = find_wide()
+	assert(tip, "tooltip")
+	frame()
+	assert(find_wide() == tip, "the tooltip stays")
+	click(20, 70) frame()
+	assert(find_wide() ~= tip, "a click ends the tooltip")
+
+	popup:call("popup", { Rect2.new(100, 50, 0, 0) }) frame()
+	call(root, "close")
+	assert(not r("is_open"), "closed with a popup open")
+end
+
 local ran = 0
 for _, name in ipairs(r("get_backends")) do
 	if r("open_window", 64, 64, "probe", name, 1) then
 		r("close_window")
 		check(name)
+		collectgarbage("collect")
+		check_popups(name)
 		collectgarbage("collect")
 		assert(not r("is_open"), name .. ": still open")
 		print("ok   UI windows " .. name)

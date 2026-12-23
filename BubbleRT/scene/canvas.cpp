@@ -37,15 +37,15 @@ void Canvas::queue_redraw_at(double p_msec) {
 }
 
 bool Canvas::take_dirty() {
-	if (redraw_at != 0 && SceneTree::get_ticks_msec() >= redraw_at) {
-		dirty = true;
-	}
 	bool was = dirty;
-	if (was) {
-		dirty = false;
-		redraw_at = 0;
-	}
+	dirty = false;
 	return was;
+}
+
+double Canvas::take_redraw_at() {
+	double at = redraw_at;
+	redraw_at = 0;
+	return at;
 }
 
 static int to_rgb(const Color &p_color) {

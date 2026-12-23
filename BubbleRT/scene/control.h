@@ -47,7 +47,7 @@ public:
 	UI_FIELD(Color, modulate, queue_redraw())
 	UI_FIELD(Color, self_modulate, queue_redraw())
 	UI_FIELD_BOOL(top_level, queue_redraw())
-	void queue_redraw() { Canvas::queue_redraw(); }
+	void queue_redraw(); // Draws its window again at the next frame.
 	Window *get_window() const; // The nearest one above it in the tree, or null.
 
 	// For use while drawing: in the draw signal or NOTIFICATION_DRAW.

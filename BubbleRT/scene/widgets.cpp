@@ -772,7 +772,8 @@ static void open_menu(Button *p_button, PopupMenu *p_menu, bool p_match_width) {
 	Window *window = p_button->get_window();
 	float below = r.get_end().y;
 	// Above the button when there is only room there.
-	if (window && below + need.y > window->get_size().y && r.position.y >= need.y) {
+	Rect2 area = window ? window->get_popup_area(Vector2(r.position.x, below)) : Rect2();
+	if (window && below + need.y > area.get_end().y && r.position.y - need.y >= area.position.y) {
 		below = r.position.y - need.y;
 	}
 	p_menu->popup(Rect2(r.position.x, below, p_match_width ? r.size.x : 0, 0));

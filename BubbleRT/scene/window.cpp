@@ -15,7 +15,7 @@ Window::Window() :
 		title("BubbleRT"), size(1024, 640), resizable(true), hidden(false), headless(false), transparent_bg(false),
 		auto_accept_quit(true), opened(false), we_opened(false), tooltip_shown(false), handled(false),
 		visible(true), transient(false), exclusive(false), position_set(false), main(false), focused(false),
-		show_pending(false), os_id(0), owner_id(0),
+		show_pending(false), os_id(0), owner_id(0), mouse_source(0), embed_popups(false), dirty(true), redraw_at(0),
 		rendering_backend("auto"), theme_generation(-1), cursor(0), button_mask(0), last_button(0), mouse(-1, -1),
 		hover_since(0), last_click_time(0), mouse_inside(false) {}
 
@@ -69,6 +69,12 @@ void Window::_update_blocked() {
 void Window::_exclusive_changed() {
 	if (opened && get_parent_window()) {
 		get_parent_window()->_update_blocked();
+	}
+}
+
+void Window::queue_redraw_at(double p_msec) {
+	if (p_msec != 0 && (redraw_at == 0 || p_msec < redraw_at)) {
+		redraw_at = p_msec;
 	}
 }
 
@@ -142,7 +148,7 @@ void Window::_open_subwindow() {
 	show_pending = !hidden && !root->hidden;
 	_place();
 	_exclusive_changed();
-	Canvas::queue_redraw();
+	queue_redraw();
 	_resized(_render("get_width").as_int32(), _render("get_height").as_int32());
 }
 
@@ -162,6 +168,9 @@ void Window::_close_os_window() {
 	if (!main) {
 		position = get_position(); // Where it opens again.
 		position_set = true;
+	}
+	while (!surfaces.empty()) {
+		_close_surface(surfaces.size() - 1);
 	}
 	opened = focused = show_pending = mouse_inside = false;
 	button_mask = 0;
@@ -215,6 +224,7 @@ void Window::set_visible(bool p_visible) {
 		_close_os_window(); // It opens at the end of a frame.
 	}
 	if (!visible) {
+		_hide_popups();
 		_set_hovered(NULL);
 	}
 	emit_signal("visibility_changed");
@@ -276,7 +286,7 @@ void Window::_resized(int p_width, int p_height) {
 		return;
 	}
 	size = Vector2i(p_width, p_height);
-	Canvas::queue_redraw();
+	queue_redraw();
 	std::vector<Node *> stack(1, this);
 	while (!stack.empty()) {
 		Node *n = stack.back();
@@ -352,7 +362,8 @@ static float number(const Dictionary &p_event, const char *p_key) {
 	return (float)p_event.get(p_key).as_float();
 }
 
-void Window::_handle_event(const Dictionary &p_event) {
+// p_offset is where the OS window it is from is in this one: for a popup's, its position.
+void Window::_handle_event(const Dictionary &p_event, const Vector2 &p_offset) {
 	String type = p_event.get("type").as_string();
 	int mod = p_event.get("mod").as_int32();
 	if (type == "window_close") {
@@ -368,21 +379,14 @@ void Window::_handle_event(const Dictionary &p_event) {
 	} else if (type == "resize") {
 		_resized(p_event.get("width").as_int32(), p_event.get("height").as_int32());
 	} else if (type == "expose") {
-		Canvas::queue_redraw();
+		queue_redraw();
 	} else if (type == "focus_gained") {
 		focused = true;
 		emit_signal("focus_entered");
 	} else if (type == "focus_lost") {
 		focused = false;
 		_release_buttons();
-		// As menus do when another window is clicked.
-		while (!popups.empty()) {
-			Popup *popup = ObjectDB::get_instance<Popup>(popups.back());
-			popups.pop_back();
-			if (popup) {
-				popup->hide();
-			}
-		}
+		_hide_popups(); // As menus do when another window is clicked.
 		emit_signal("focus_exited");
 	} else if (type == "mouse_leave") {
 		mouse_inside = false;
@@ -407,12 +411,12 @@ void Window::_handle_event(const Dictionary &p_event) {
 		}
 	} else if (type == "mouse_motion") {
 		Ref<InputEventMouseMotion> e = memnew(InputEventMouseMotion);
-		e->set_position(Vector2(number(p_event, "x"), number(p_event, "y")));
+		e->set_position(Vector2(number(p_event, "x"), number(p_event, "y")) + p_offset);
 		e->set_relative(Vector2(number(p_event, "dx"), number(p_event, "dy")));
 		push_input(e);
 	} else if (type == "mouse_down" || type == "mouse_up" || type == "mouse_wheel") {
 		Ref<InputEventMouseButton> e = memnew(InputEventMouseButton);
-		e->set_position(Vector2(number(p_event, "x"), number(p_event, "y")));
+		e->set_position(Vector2(number(p_event, "x"), number(p_event, "y")) + p_offset);
 		e->set_modifiers(mod);
 		if (type == "mouse_wheel") {
 			float dy = number(p_event, "dy");
@@ -448,11 +452,37 @@ void Window::_frame_begin() {
 		std::vector<ObjectID> windows = _get_windows();
 		for (size_t w = 0; w < windows.size(); w++) {
 			Window *window = ObjectDB::get_instance<Window>(windows[w]);
-			if (window && window->opened && window->os_id == id) {
-				NodeLock lock(window);
-				window->_handle_event(event);
-				break;
+			if (!window || !window->opened) {
+				continue;
 			}
+			bool own = window->os_id == id;
+			Vector2 offset;
+			for (size_t s = 0; !own && s < window->surfaces.size(); s++) {
+				if (window->surfaces[s].id == id) {
+					own = true;
+					offset = window->surfaces[s].rect.position;
+				}
+			}
+			if (!own) {
+				continue;
+			}
+			String type = event.get("type").as_string();
+			if (type == "mouse_leave") {
+				// Going from the window to its popup, this may come after the popup's first event.
+				own = window->mouse_source == id;
+			} else if (str_begins_with(type, "mouse_")) {
+				window->mouse_source = id;
+			} else if (type == "expose") {
+				window->queue_redraw();
+				own = false;
+			} else {
+				own = window->os_id == id; // A popup's size is its own doing.
+			}
+			if (own) {
+				NodeLock lock(window);
+				window->_handle_event(event, offset);
+			}
+			break;
 		}
 	}
 }
@@ -462,7 +492,7 @@ void Window::_release_buttons() {
 	for (int index = 1; button_mask && index <= 16; index++) {
 		if (button_mask & 1 << (index - 1)) {
 			Ref<InputEventMouseButton> e = memnew(InputEventMouseButton);
-			e->set_position(Vector2(-1, -1));
+			e->set_position(Vector2(-1e6f, -1e6f));
 			e->set_button_index(index);
 			push_input(e);
 		}
@@ -515,7 +545,7 @@ void Window::_set_hovered(Control *p_control) {
 	hovered = p_control ? p_control->get_instance_id() : ObjectID();
 	hover_since = SceneTree::get_ticks_msec();
 	tooltip_shown = false;
-	Canvas::queue_redraw();
+	queue_redraw();
 	if (old) {
 		old->notification(Control::NOTIFICATION_MOUSE_EXIT);
 		old->emit_signal("mouse_exited");
@@ -540,6 +570,13 @@ void Window::_update_hover() {
 		cursor = wanted;
 		if (opened) {
 			_render("set_cursor", cursor);
+			int selected = Render::call("get_window").as_int32();
+			for (size_t i = 0; i < surfaces.size(); i++) {
+				if (Render::call("select_window", surfaces[i].id).as_bool()) {
+					Render::call("set_cursor", cursor);
+				}
+			}
+			Render::call("select_window", selected);
 		}
 	}
 }
@@ -615,7 +652,7 @@ void Window::push_input(const Ref<InputEvent> &p_event) {
 		_update_hover();
 		if (tooltip_shown || get_hovered()) {
 			hover_since = tooltip_shown ? hover_since : SceneTree::get_ticks_msec();
-			Canvas::queue_redraw_at(SceneTree::get_ticks_msec() + TOOLTIP_MSEC);
+			queue_redraw_at(SceneTree::get_ticks_msec() + TOOLTIP_MSEC);
 		}
 		Control *target = ObjectDB::get_instance<Control>(captured);
 		if (!target) {
@@ -821,7 +858,7 @@ void Window::gui_set_focus(Control *p_control) {
 		return;
 	}
 	focus = p_control ? p_control->get_instance_id() : ObjectID();
-	Canvas::queue_redraw();
+	queue_redraw();
 	if (old) {
 		old->notification(Control::NOTIFICATION_FOCUS_EXIT);
 		old->emit_signal("focus_exited");
@@ -890,6 +927,9 @@ void Window::_theme_changed(Node *p_node) {
 void Window::update_layout() {
 	for (int i = 0; i < 4 && theme_generation != ThemeDB::get_generation(); i++) {
 		theme_generation = ThemeDB::get_generation();
+		for (size_t s = 0; s < surfaces.size(); s++) {
+			surfaces[s].shaped = false;
+		}
 		_theme_changed(this);
 	}
 	Control::flush_layout();
@@ -933,40 +973,210 @@ void Window::_draw_node(Node *p_node, bool p_as_popup) {
 	Canvas::set_state(saved);
 }
 
-void Window::_draw_tooltip() {
+// Whether there is a tooltip to show now, and where.
+bool Window::_layout_tooltip(Rect2 &r_rect, String &r_text) const {
 	Control *control = get_hovered();
 	if (!control || button_mask) {
-		return;
+		return false;
 	}
-	double now = SceneTree::get_ticks_msec();
-	String text = control->get_tooltip(mouse - control->get_global_position());
-	if (text.empty() || now < hover_since) {
-		return;
+	r_text = control->get_tooltip(mouse - control->get_global_position());
+	if (r_text.empty() || SceneTree::get_ticks_msec() < hover_since + TOOLTIP_MSEC) {
+		return false;
 	}
-	if (now < hover_since + TOOLTIP_MSEC) {
-		Canvas::queue_redraw_at(hover_since + TOOLTIP_MSEC);
-		return;
-	}
-	tooltip_shown = true;
 	Ref<StyleBox> panel = control->get_theme_stylebox("panel", "TooltipPanel");
 	Ref<Font> font = control->get_theme_font("font", "TooltipLabel");
 	int font_size = control->get_theme_font_size("font_size", "TooltipLabel");
-	std::vector<String> lines = str_split(text, "\n");
+	std::vector<String> lines = str_split(r_text, "\n");
 	Vector2 content(0, (float)(lines.size() * font->get_height(font_size)));
 	for (size_t i = 0; i < lines.size(); i++) {
 		content.x = fz_max(content.x, (float)font->get_string_width(lines[i], font_size));
 	}
-	Rect2 r(mouse + Vector2(12, 20), content + panel->get_minimum_size());
-	Vector2 limit = Vector2(size) - r.size;
+	Rect2 r(mouse + Vector2(12, 20), (content + panel->get_minimum_size()).ceil());
+	Rect2 area = get_popup_area(mouse);
+	Vector2 limit = area.get_end() - r.size;
 	if (r.position.y > limit.y) {
 		r.position.y = mouse.y - r.size.y - 4;
 	}
-	r.position = r.position.min(limit).max(Vector2());
-	panel->draw(r);
-	Vector2 at = r.position + panel->get_offset() + Vector2(0, (float)font->get_ascent(font_size));
+	r.position = r.position.min(limit).max(area.position);
+	r_rect = r;
+	return true;
+}
+
+void Window::_draw_tooltip(const Rect2 &p_rect, const String &p_text) {
+	Control *control = get_hovered();
+	if (!control) {
+		return;
+	}
+	Ref<StyleBox> panel = control->get_theme_stylebox("panel", "TooltipPanel");
+	Ref<Font> font = control->get_theme_font("font", "TooltipLabel");
+	int font_size = control->get_theme_font_size("font_size", "TooltipLabel");
+	std::vector<String> lines = str_split(p_text, "\n");
+	panel->draw(p_rect);
+	Vector2 at = p_rect.position + panel->get_offset() + Vector2(0, (float)font->get_ascent(font_size));
 	for (size_t i = 0; i < lines.size(); i++) {
 		Canvas::draw_string(font.ptr(), at, lines[i], font_size, control->get_theme_color("font_color", "TooltipLabel"));
 		at.y += font->get_height(font_size);
+	}
+}
+
+// Popups' own OS windows
+
+Rect2 Window::get_popup_area(const Vector2 &p_near) const {
+	if (_has_surfaces()) {
+		Vector2i at = get_position();
+		Variant args[2] = { at.x + (int)p_near.x, at.y + (int)p_near.y };
+		Array r = Render::call("get_screen_rect", args, 2).as_array();
+		if (r.size() == 4) {
+			return Rect2((float)(r.get(0).as_int32() - at.x), (float)(r.get(1).as_int32() - at.y), (float)r.get(2).as_int32(),
+					(float)r.get(3).as_int32());
+		}
+	}
+	return Rect2(Vector2(), Vector2(size));
+}
+
+void Window::_hide_popups() {
+	while (!popups.empty()) {
+		Popup *popup = ObjectDB::get_instance<Popup>(popups.back());
+		popups.pop_back();
+		if (popup) {
+			popup->hide();
+		}
+	}
+}
+
+void Window::_close_surface(size_t p_index) {
+	int id = surfaces[p_index].id;
+	surfaces.erase(surfaces.begin() + p_index);
+	if (mouse_source == id) {
+		mouse_source = 0;
+		mouse_inside = false;
+		if (button_mask) { // Nobody will say when it is let go of.
+			button_mask = 0;
+			captured = ObjectID();
+		}
+	}
+	if (Render::is_available()) {
+		Render::call("destroy_window", id);
+	}
+}
+
+// Makes surface p_index the one of a popup (or the tooltip), at p_rect.
+bool Window::_sync_surface(size_t p_index, ObjectID p_popup, const Rect2 &p_rect, const String &p_text) {
+	// Those of popups that closed are in between.
+	size_t found = p_index;
+	while (found < surfaces.size() && surfaces[found].popup != p_popup) {
+		found++;
+	}
+	if (found < surfaces.size()) {
+		while (found-- > p_index) {
+			_close_surface(p_index);
+		}
+	} else {
+		bool tooltip = p_popup.is_null();
+		Surface s;
+		s.popup = p_popup;
+		Variant args[5] = { (int)p_rect.size.x, (int)p_rect.size.y, tooltip ? "tooltip" : "popup", 1 | 8 | (tooltip ? 16 : 0), os_id };
+		s.id = Render::call("create_window", args, 5).as_int32();
+		if (!s.id) {
+			ERR_PRINT("Cannot open a window for a popup, so it is drawn inside: " + Render::get_error());
+			embed_popups = true;
+			queue_redraw();
+			return false;
+		}
+		s.shaped = s.shown = false;
+		surfaces.insert(surfaces.begin() + p_index, s);
+		cursor = -1; // Sets the new one's.
+	}
+	Surface &s = surfaces[p_index];
+	if (s.rect == p_rect && s.text == p_text) {
+		return true;
+	}
+	Vector2i at = get_position();
+	if (Render::call("select_window", s.id).as_bool()) {
+		if (s.rect.size != p_rect.size) {
+			Variant args[2] = { (int)p_rect.size.x, (int)p_rect.size.y };
+			Render::call("resize_window", args, 2);
+			s.shaped = false;
+		}
+		Variant args[2] = { at.x + (int)p_rect.position.x, at.y + (int)p_rect.position.y };
+		Render::call("move_window", args, 2);
+	}
+	s.rect = p_rect;
+	s.text = p_text;
+	s.dirty = true;
+	return true;
+}
+
+// Opens, moves and closes the popups' OS windows to match the popups.
+void Window::_sync_surfaces() {
+	size_t count = 0;
+	for (size_t i = 0; _has_surfaces() && i < popups.size(); i++) {
+		Control *popup = ObjectDB::get_instance<Control>(popups[i]);
+		if (popup && popup->size.x >= 1 && popup->size.y >= 1) {
+			count += _sync_surface(count, popups[i], Rect2(popup->position.round(), popup->size.ceil()), String());
+		}
+	}
+	Rect2 rect;
+	String text;
+	if (_has_surfaces() && _layout_tooltip(rect, text)) {
+		// It stays where it came up while the mouse moves on in the control.
+		if (tooltip_shown && surfaces.size() > count && surfaces.back().popup.is_null() && surfaces.back().text == text) {
+			rect = surfaces.back().rect;
+		}
+		rect.position = rect.position.round();
+		if (_sync_surface(count, ObjectID(), rect, text)) {
+			count++;
+			tooltip_shown = true;
+		}
+	}
+	while (surfaces.size() > count) {
+		_close_surface(surfaces.size() - 1);
+	}
+}
+
+void Window::_paint_surface(const Surface &p_surface, int p_background) {
+	Render::call("clear", p_background);
+	Render::call("begin_2d");
+	Canvas::begin(p_surface.rect.size);
+	Canvas::get_state().origin = -p_surface.rect.position;
+	if (p_surface.popup.is_null()) {
+		_draw_tooltip(p_surface.rect, p_surface.text);
+	} else if (Control *popup = ObjectDB::get_instance<Control>(p_surface.popup)) {
+		_draw_node(popup, true);
+	}
+	Canvas::end();
+}
+
+void Window::_draw_surface(size_t p_index) {
+	Surface s = surfaces[p_index]; // Drawing may run handlers.
+	if (!Render::call("select_window", s.id).as_bool()) {
+		return;
+	}
+	if (!s.shaped) {
+		// What the panel leaves clear is not part of the window.
+		const int key = 0xff00ff;
+		_paint_surface(s, key);
+		if (Render::call("select_window", s.id).as_bool()) {
+			Render::call("shape_window", key);
+		}
+	}
+	bool show = !s.shown && !hidden && !_get_root_window()->hidden;
+	// Again once it is there: some drivers forget what was drawn before.
+	for (int i = 0; i < (show ? 2 : 1); i++) {
+		_paint_surface(s, _get_background());
+		if (!Render::call("select_window", s.id).as_bool()) {
+			return;
+		}
+		Render::call("present");
+		if (show && i == 0) {
+			Render::call("show_window", true);
+		}
+	}
+	for (size_t i = 0; i < surfaces.size(); i++) {
+		if (surfaces[i].id == s.id) {
+			surfaces[i].dirty = false;
+			surfaces[i].shaped = surfaces[i].shown = true;
+		}
 	}
 }
 
@@ -985,6 +1195,7 @@ void Window::_frame_end() {
 			} else if (step == 1) {
 				w->update_layout();
 			} else if (step == 2 && w->opened) {
+				w->_sync_surfaces();
 				w->_update_hover();
 			}
 		}
@@ -992,16 +1203,28 @@ void Window::_frame_end() {
 	if (!opened) {
 		return;
 	}
-	bool dirty = Canvas::take_dirty();
+	bool all = Canvas::take_dirty();
+	double now = SceneTree::get_ticks_msec();
 	for (size_t i = 0; i < windows.size(); i++) {
 		Window *w = ObjectDB::get_instance<Window>(windows[i]);
 		if (!w || !w->opened) {
 			continue;
 		}
 		NodeLock lock(w);
-		if ((dirty || w->transparent_bg) && Render::call("select_window", w->os_id).as_bool()) {
-			w->_draw_window();
+		bool draw = all || w->dirty || w->transparent_bg || (w->redraw_at != 0 && now >= w->redraw_at);
+		if (draw) {
+			w->dirty = false;
+			w->redraw_at = 0;
+			if (Render::call("select_window", w->os_id).as_bool()) {
+				w->_draw_window();
+			}
 		}
+		for (size_t s = 0; s < w->surfaces.size(); s++) {
+			if (draw || w->surfaces[s].dirty) {
+				w->_draw_surface(s);
+			}
+		}
+		w->queue_redraw_at(Canvas::take_redraw_at());
 		if (w->show_pending && w->opened) {
 			w->show_pending = false;
 			w->_render("show_window", true);
@@ -1013,41 +1236,54 @@ void Window::_frame_end() {
 	}
 }
 
+int Window::_get_background() const {
+	Ref<Theme> theme = ThemeDB::get_default_theme();
+	static StringName name("background_color"), type("Window");
+	// What the window is in, then a control that fills it, so a themed widget is on a fitting color.
+	for (Node *n = get_parent(); n; n = n->get_parent()) {
+		Control *c = Object::cast_to<Control>(n);
+		if (c && c->theme.is_valid()) {
+			theme = c->theme;
+			break;
+		}
+	}
+	for (int i = 0; i < get_child_count(); i++) {
+		Control *c = Object::cast_to<Control>(get_child(i));
+		if (c && c->theme.is_valid()) {
+			theme = c->theme;
+		}
+	}
+	const Variant *v = theme.is_valid() ? theme->find_item(Theme::DATA_TYPE_COLOR, name, type) : NULL;
+	Color c = v ? v->as_color() : ThemeDB::get_fallback_theme(theme.is_valid() && theme->is_light())->get_color(name, type);
+	return (int)(c.to_rgba32() >> 8);
+}
+
 void Window::_draw_window() {
 	Vector2 extent(size);
 	if (transparent_bg) {
 		emit_signal("draw_background");
 	} else {
-		Ref<Theme> theme = ThemeDB::get_default_theme();
-		static StringName name("background_color"), type("Window");
-		// What the window is in, then a control that fills it, so a themed widget is on a fitting color.
-		for (Node *n = get_parent(); n; n = n->get_parent()) {
-			Control *c = Object::cast_to<Control>(n);
-			if (c && c->theme.is_valid()) {
-				theme = c->theme;
-				break;
-			}
-		}
-		for (int i = 0; i < get_child_count(); i++) {
-			Control *c = Object::cast_to<Control>(get_child(i));
-			if (c && c->theme.is_valid()) {
-				theme = c->theme;
-			}
-		}
-		const Variant *v = theme.is_valid() ? theme->find_item(Theme::DATA_TYPE_COLOR, name, type) : NULL;
-		Color c = v ? v->as_color() : ThemeDB::get_fallback_theme(theme.is_valid() && theme->is_light())->get_color(name, type);
-		Render::call("clear", (int)(c.to_rgba32() >> 8));
+		Render::call("clear", _get_background());
 	}
 	Render::call("begin_2d");
 	Canvas::begin(extent);
 	_draw_node(this, false);
-	for (size_t i = 0; i < popups.size(); i++) {
+	for (size_t i = 0; !_has_surfaces() && i < popups.size(); i++) {
 		Control *popup = ObjectDB::get_instance<Control>(popups[i]);
 		if (popup) {
 			_draw_node(popup, true);
 		}
 	}
-	_draw_tooltip();
+	if (!_has_surfaces()) {
+		Rect2 rect;
+		String text;
+		tooltip_shown = _layout_tooltip(rect, text);
+		if (tooltip_shown) {
+			_draw_tooltip(rect, text);
+		} else if (get_hovered() && !button_mask && SceneTree::get_ticks_msec() < hover_since + TOOLTIP_MSEC) {
+			Canvas::queue_redraw_at(hover_since + TOOLTIP_MSEC);
+		}
+	}
 	Canvas::end();
 	emit_signal("frame_drawn"); // Before it is shown, while get_pixel() can read it.
 	if (opened) {
@@ -1067,6 +1303,7 @@ void Window::_bind_methods() {
 	UI_BIND_BOOL(Window, headless);
 	UI_BIND_BOOL(Window, transparent_bg);
 	UI_BIND_BOOL(Window, auto_accept_quit);
+	UI_BIND_BOOL(Window, embed_popups);
 	UI_BIND(Window, Variant::STRING, rendering_backend);
 	ClassDB::bind_method(D_METHOD("is_open"), &Window::is_open);
 	ClassDB::bind_method(D_METHOD("close"), &Window::close);
@@ -1078,6 +1315,8 @@ void Window::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_blocked"), &Window::is_blocked);
 	ClassDB::bind_method(D_METHOD("get_parent_window"), &Window::get_parent_window);
 	ClassDB::bind_method(D_METHOD("wait_events", "msec"), &Window::wait_events);
+	ClassDB::bind_method(D_METHOD("queue_redraw"), &Window::queue_redraw);
+	ClassDB::bind_method(D_METHOD("get_popup_area", "near"), &Window::get_popup_area, Vector2());
 	ClassDB::bind_method(D_METHOD("push_input", "event"), &Window::push_input);
 	ClassDB::bind_method(D_METHOD("set_input_as_handled"), &Window::set_input_as_handled);
 	ClassDB::bind_method(D_METHOD("is_input_handled"), &Window::is_input_handled);
@@ -1129,8 +1368,8 @@ void Popup::_visibility_changed() {
 
 void Popup::_keep_in_window() {
 	if (is_visible() && get_window()) {
-		Vector2 limit = Vector2(get_window()->get_size()) - get_size();
-		Vector2 at = get_position().min(limit).max(Vector2());
+		Rect2 area = get_window()->get_popup_area(get_position());
+		Vector2 at = get_position().min(area.get_end() - get_size()).max(area.position);
 		if (at != get_position()) {
 			set_position(at);
 		}

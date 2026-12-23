@@ -19,6 +19,12 @@ Window *CanvasItem::get_window() const {
 	return NULL;
 }
 
+void CanvasItem::queue_redraw() {
+	if (Window *window = get_window()) {
+		window->queue_redraw();
+	}
+}
+
 void CanvasItem::set_visible(bool p_visible) {
 	if (visible == p_visible) {
 		return;

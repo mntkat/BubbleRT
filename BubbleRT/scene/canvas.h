@@ -44,11 +44,14 @@ public:
 	static CanvasState &get_state() { return state; }
 	static void set_state(const CanvasState &p_state) { state = p_state; }
 
-	// The window is drawn again at the next frame, or at a time (SceneTree::get_ticks_msec())
-	// for things that move by themselves.
+	// Every window is drawn again at the next frame, for what they share, such as themes. A
+	// change in one control is its window's: see CanvasItem::queue_redraw().
 	static void queue_redraw() { dirty = true; }
-	static void queue_redraw_at(double p_msec);
 	static bool take_dirty();
+	// While drawing: the window is to be drawn again at a time (SceneTree::get_ticks_msec()), for
+	// things that move by themselves. 0 is never.
+	static void queue_redraw_at(double p_msec);
+	static double take_redraw_at();
 
 	static void fill_rect(const Rect2 &p_rect, const Color &p_color);
 	static void draw_rect_outline(const Rect2 &p_rect, const Color &p_color, float p_width);

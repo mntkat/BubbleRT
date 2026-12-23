@@ -233,6 +233,8 @@ static void m_normal(float *n, const float *m) {
 #define FLAG_HIDDEN 1
 #define FLAG_VSYNC 2
 #define FLAG_RESIZABLE 4
+#define FLAG_POPUP 8 /* no frame, and never active: a menu that leaves the focus where it is */
+#define FLAG_PASS_THROUGH 16 /* the mouse goes to what is under it, as with a tooltip */
 #define STACK_DEPTH 32
 
 static const RdBackend *const all_backends[] = {&rd_d3d9_backend, &rd_gl20_backend, &rd_gles2_backend, &rd_gl11_backend};
@@ -249,6 +251,8 @@ typedef struct Win {
 	HWND hwnd;
 	RdHandle target; /* the backend's; NULL for the main window */
 	int width, height;
+	int flags;
+	int x, y; /* of the drawing area, on the screen */
 	struct Win *owner; /* it stays above this one, and closes with it */
 	int mouse_x, mouse_y, buttons_down, tracking_leave;
 	HCURSOR cursor;
@@ -644,6 +648,38 @@ static void win_resized(Win *w, int new_width, int new_height) {
 	}
 }
 
+static void win_position(Win *w) {
+	POINT p = {0, 0};
+	ClientToScreen(w->hwnd, &p);
+	w->x = p.x;
+	w->y = p.y;
+}
+
+/* A window takes its popups along, even while the user drags it. */
+static void win_moved(Win *w) {
+	int dx = w->x, dy = w->y;
+	Win *p;
+	win_position(w);
+	dx = w->x - dx;
+	dy = w->y - dy;
+	if (!dx && !dy) return;
+	for (p = windows; p; p = p->next) {
+		if (p->owner == w && (p->flags & FLAG_POPUP)) {
+			SetWindowPos(p->hwnd, NULL, p->x + dx, p->y + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+		}
+	}
+}
+
+/* Shows a window in front, active unless it is a popup. */
+static void win_show(Win *w) {
+	if (w->flags & FLAG_POPUP) {
+		SetWindowPos(w->hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+		return;
+	}
+	ShowWindow(w->hwnd, IsIconic(w->hwnd) ? SW_RESTORE : SW_SHOW);
+	SetForegroundWindow(w->hwnd);
+}
+
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 	Event *e;
 	Win *w = find_win(hwnd);
@@ -654,6 +690,15 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 			return 0;
 		case WM_ERASEBKGND:
 			return 1;
+		case WM_MOVE:
+			if (!IsIconic(hwnd)) win_moved(w);
+			return 0;
+		case WM_MOUSEACTIVATE:
+			if (w->flags & FLAG_POPUP) return MA_NOACTIVATE;
+			break;
+		case WM_NCHITTEST:
+			if (w->flags & FLAG_PASS_THROUGH) return HTTRANSPARENT;
+			break;
 		case WM_PAINT:
 			ValidateRect(hwnd, NULL);
 			push_event(w, EV_EXPOSE);
@@ -794,15 +839,16 @@ static Win *make_window(int w, int h, const WCHAR *title, int flags, Win *owner)
 		if (!RegisterClassW(&wc)) return NULL;
 		class_registered = 1;
 	}
-	if (flags & FLAG_RESIZABLE) style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+	if (flags & FLAG_POPUP) style = WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+	else if (flags & FLAG_RESIZABLE) style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
 	rect.left = rect.top = 0;
 	rect.right = w;
 	rect.bottom = h;
 	AdjustWindowRect(&rect, style, FALSE);
 	win = (Win *)calloc(1, sizeof(Win));
 	if (!win) return NULL;
-	win->hwnd = CreateWindowExW(0, window_class, title, style, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
-			rect.bottom - rect.top, owner ? owner->hwnd : NULL, NULL, rd_module, NULL);
+	win->hwnd = CreateWindowExW(flags & FLAG_POPUP ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0, window_class, title, style,
+			CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, owner ? owner->hwnd : NULL, NULL, rd_module, NULL);
 	if (!win->hwnd) {
 		free(win);
 		return NULL;
@@ -811,6 +857,8 @@ static Win *make_window(int w, int h, const WCHAR *title, int flags, Win *owner)
 	win->width = w;
 	win->height = h;
 	win->owner = owner;
+	win->flags = flags;
+	win_position(win);
 	win->cursor = new_cursor;
 	for (end = &windows; *end; end = &(*end)->next) {}
 	*end = win;
@@ -1006,10 +1054,7 @@ METHOD(create_window) {
 		return;
 	}
 	set_int(result, win->id);
-	if (!(flags & FLAG_HIDDEN)) {
-		ShowWindow(win->hwnd, SW_SHOW);
-		SetForegroundWindow(win->hwnd);
-	}
+	if (!(flags & FLAG_HIDDEN)) win_show(win);
 }
 
 /* destroy_window(id): closes a window made by create_window, and those it owns. */
@@ -1121,12 +1166,96 @@ METHOD(center_window) {
 	set_bool(result, SetWindowPos(window, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != 0);
 }
 
+/* get_screen_rect(x, y): [x, y, width, height] of the screen nearest to a point, without the taskbar. */
+METHOD(get_screen_rect) {
+	MONITORINFO monitor;
+	POINT p;
+	LONG values[4];
+	FZVariantPtr value;
+	int i;
+	p.x = (LONG)as_int(args[0]);
+	p.y = (LONG)as_int(args[1]);
+	monitor.cbSize = sizeof(monitor);
+	set_array(result);
+	if (!GetMonitorInfo(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+	values[0] = monitor.rcWork.left;
+	values[1] = monitor.rcWork.top;
+	values[2] = monitor.rcWork.right - monitor.rcWork.left;
+	values[3] = monitor.rcWork.bottom - monitor.rcWork.top;
+	value = new_variant();
+	for (i = 0; i < 4; ++i) {
+		set_int(value, values[i]);
+		array_append(result, value);
+	}
+	destroy_variant(value);
+}
+
+/* shape_window(rgb): cuts the pixels of that color, in the frame drawn so far, out of the window:
+ * for the corners of a rounded menu. Drawing without such pixels makes it whole again. */
+METHOD(shape_window) {
+	unsigned char *rgb, key[3], *p;
+	RGNDATA *data;
+	RECT *rects;
+	HRGN region;
+	FZInt color = as_int(args[0]);
+	int x, y, count = 0, capacity = 0, cut = 0;
+	if (!need_window(result)) return;
+	key[0] = (unsigned char)(color >> 16);
+	key[1] = (unsigned char)(color >> 8);
+	key[2] = (unsigned char)color;
+	rgb = (unsigned char *)malloc((size_t)width * height * 3);
+	if (!rgb || !backend->read_pixels(0, 0, width, height, rgb)) {
+		free(rgb);
+		fail(result, "Cannot read the pixels");
+		return;
+	}
+	data = NULL;
+	for (y = 0, p = rgb; y < height; ++y) {
+		for (x = 0; x < width;) {
+			int from;
+			while (x < width && !memcmp(p + x * 3, key, 3)) {
+				++x;
+				cut = 1;
+			}
+			from = x;
+			while (x < width && memcmp(p + x * 3, key, 3)) ++x;
+			if (x == from) continue;
+			if (count == capacity) {
+				RGNDATA *grown;
+				capacity = capacity ? capacity * 2 : height + 64;
+				grown = (RGNDATA *)realloc(data, sizeof(RGNDATAHEADER) + sizeof(RECT) * (size_t)capacity);
+				if (!grown) {
+					free(data);
+					free(rgb);
+					fail(result, "Cannot allocate the window's shape");
+					return;
+				}
+				data = grown;
+			}
+			rects = (RECT *)data->Buffer;
+			SetRect(&rects[count++], from, y, x, y + 1);
+		}
+		p += width * 3;
+	}
+	free(rgb);
+	region = NULL;
+	if (cut && count) {
+		data->rdh.dwSize = sizeof(RGNDATAHEADER);
+		data->rdh.iType = RDH_RECTANGLES;
+		data->rdh.nCount = (DWORD)count;
+		data->rdh.nRgnSize = 0;
+		SetRect(&data->rdh.rcBound, 0, 0, width, height);
+		region = ExtCreateRegion(NULL, sizeof(RGNDATAHEADER) + sizeof(RECT) * (DWORD)count, data);
+	}
+	free(data);
+	set_bool(result, SetWindowRgn(window, region, TRUE) != 0); /* the window owns the region now */
+}
+
 /* show_window(shown): showing a window also brings it to the front. */
 METHOD(show_window) {
 	if (!need_window(result)) return;
 	if (as_bool(args[0])) {
-		ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
-		SetForegroundWindow(window);
+		win_show(selected);
 	} else {
 		ShowWindow(window, SW_HIDE);
 	}
@@ -2588,6 +2717,8 @@ static void initialize(void *library, FZInitializationLevel level_) {
 		{"move_window", move_window, 'b', "ii", NULL},
 		{"get_window_position", get_window_position, 'a', "", NULL},
 		{"center_window", center_window, 'b', "i", "0"},
+		{"get_screen_rect", get_screen_rect, 'a', "ii", NULL},
+		{"shape_window", shape_window, 'b', "i", NULL},
 		{"show_window", show_window, 'b', "b", NULL},
 		{"enable_window", enable_window, 'b', "b", NULL},
 		{"set_title", set_title, 'b', "s", NULL},
@@ -2651,6 +2782,7 @@ static void initialize(void *library, FZInitializationLevel level_) {
 	};
 	static const struct { const char *name; int value; } constants[] = {
 		{"FLAG_HIDDEN", FLAG_HIDDEN}, {"FLAG_VSYNC", FLAG_VSYNC}, {"FLAG_RESIZABLE", FLAG_RESIZABLE},
+		{"FLAG_POPUP", FLAG_POPUP}, {"FLAG_PASS_THROUGH", FLAG_PASS_THROUGH},
 		{"BLEND_NONE", RD_BLEND_NONE}, {"BLEND_ALPHA", RD_BLEND_ALPHA}, {"BLEND_ADD", RD_BLEND_ADD},
 		{"BLEND_MULTIPLY", RD_BLEND_MULTIPLY}, {"CULL_NONE", RD_CULL_NONE}, {"CULL_BACK", RD_CULL_BACK},
 		{"CULL_FRONT", RD_CULL_FRONT}

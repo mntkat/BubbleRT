@@ -781,6 +781,8 @@ class Window extends Node {
 	set transparentBg(value : Bool) { set("transparent_bg", value); }
 	get autoAcceptQuit() : Bool { return get("auto_accept_quit"); }
 	set autoAcceptQuit(value : Bool) { set("auto_accept_quit", value); }
+	get embedPopups() : Bool { return get("embed_popups"); }
+	set embedPopups(value : Bool) { set("embed_popups", value); }
 	get renderingBackend() : String { return get("rendering_backend"); }
 	set renderingBackend(value : String) { set("rendering_backend", value); }
 	func isOpen() : Bool { return call("is_open"); }
@@ -797,6 +799,12 @@ class Window extends Node {
 	func isBlocked() : Bool { return call("is_blocked"); }
 	func getParentWindow() : Window { return UI.wrap(call("get_parent_window")); }
 	func waitEvents(msec : Int) : Void { call("wait_events", [msec]); }
+	func queueRedraw() : Void { call("queue_redraw"); }
+	func getPopupArea(?near : Vector2) : Rect2 {
+		var args : Array<Any> = [];
+		if (near != null) args.append(near);
+		return call("get_popup_area", args);
+	}
 	func pushInput(event : InputEvent) : Void { call("push_input", [event]); }
 	func setInputAsHandled() : Void { call("set_input_as_handled"); }
 	func isInputHandled() : Bool { return call("is_input_handled"); }

@@ -485,7 +485,9 @@ r("close_window")
   `center_window`, `show_window` and `enable_window` are about the one picked with
   `select_window(id)`, which starts it as `begin_2d` does. `get_window()` is its id. Closing one of
   these gives a `window_close` event rather than `quit`; `destroy_window(id)` closes it, and
-  `close_window` closes them all. Only the main window waits for vsync.
+  `close_window` closes them all. The flags `FLAG_POPUP` (no frame, never active) and
+  `FLAG_PASS_THROUGH` (the mouse goes through) are for menus and tooltips, `shape_window(rgb)` cuts the
+  pixels of a color out of a window, and `get_screen_rect(x, y)` is the screen at a point. Only the main window waits for vsync.
 - **Readback and timing.** `get_pixel(x, y)` reads the frame drawn so far, before `present()`.
   `read_pixels(x, y, width, height)` reads a rectangle as RGB bytes, for screenshots.
   `get_ticks`, `delay` and `get_error` work as in SDL12.
@@ -628,8 +630,8 @@ parent must be freed by hand.
 `SceneTree` runs a tree. `run()` goes on until `quit()`; `process(delta)` runs one frame, for apps
 with their own loop. Its `root` is the `Window`. The window opens at the first frame, is drawn
 again only when something changed, and quits the tree when closed (unless `auto_accept_quit` is
-off; `close_requested` is emitted either way). Popups and tooltips are
-drawn inside their window. With `headless` on it never opens, but layout and `push_input(event)` work, which is how
+off; `close_requested` is emitted either way). Popups, menus
+and tooltips can go past the edge of their window, up to the edge of the screen. With `headless` on it never opens, but layout and `push_input(event)` work, which is how
 the tests click buttons. To draw a game under the UI, turn on `transparent_bg` and draw with
 `Renderer` in the `draw_background` signal.
 
@@ -654,9 +656,14 @@ tree.root.addChild(about);
 - `size` and `position` can be changed while it is open; `resizable` and `transient` count when it opens.
 - `hidden` is for tests: the window is open but never shown. To take a window away, use `visible`.
 
-Closing the root's window ends the tree, and closes the others. All windows are drawn when anything in
-one of them changes. In BXML, write `<Window title="About" size="300, 150" visible="false">` with its
+Closing the root's window ends the tree, and closes the others. A window is drawn again only when
+something in it changes. In BXML, write `<Window title="About" size="300, 150" visible="false">` with its
 controls in it.
+
+Popups and tooltips have a small OS window each, which never takes the focus and moves along with the
+window. To the controls they are still in their window: positions, `gui_input` and `push_input` are in
+its coordinates, which may be outside of it. `getPopupArea()` is the room there is. `embed_popups`
+draws them inside the window instead, for screenshots, for example.
 
 ### Controls
 

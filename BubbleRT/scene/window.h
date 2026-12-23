@@ -3,7 +3,9 @@
 // The root of a SceneTree is one: it opens at the tree's first frame through the Renderer
 // extension, hands input to the controls and draws them. A Window anywhere below it is another
 // OS window on the same device, open while it is visible; closing the root's closes them all.
-// Popups and tooltips are drawn inside their window.
+// Popups and tooltips have a small OS window each, so they can go past the edge of the window they
+// are for. That is only for show: to the controls they are in their window's coordinates, and the
+// mouse and keyboard work as if they were drawn in it, which is what embed_popups does.
 #ifndef FZ_WINDOW_H
 #define FZ_WINDOW_H
 
@@ -23,6 +25,18 @@ class Window : public Node {
 	int os_id, owner_id; // The Renderer's.
 	String rendering_backend;
 	std::vector<ObjectID> subwindows; // Of the root: every other window in the tree, parents first.
+	// The OS window of an open popup, or of the tooltip.
+	struct Surface {
+		ObjectID popup; // Null for the tooltip.
+		int id; // The Renderer's.
+		Rect2 rect; // In this window's coordinates.
+		String text;
+		bool dirty, shaped, shown;
+	};
+	std::vector<Surface> surfaces;
+	int mouse_source; // The Renderer window the mouse was last in.
+	bool embed_popups, dirty;
+	double redraw_at;
 	int theme_generation, cursor, button_mask, last_button;
 	ObjectID focus, hovered, captured, last_click;
 	std::vector<ObjectID> popups;
@@ -48,7 +62,16 @@ class Window : public Node {
 	void _frame_end();
 	void _resized(int p_width, int p_height);
 	void _draw_node(Node *p_node, bool p_as_popup);
-	void _draw_tooltip();
+	bool _layout_tooltip(Rect2 &r_rect, String &r_text) const;
+	void _draw_tooltip(const Rect2 &p_rect, const String &p_text);
+	bool _has_surfaces() const { return opened && !embed_popups; }
+	void _hide_popups();
+	void _sync_surfaces();
+	bool _sync_surface(size_t p_index, ObjectID p_popup, const Rect2 &p_rect, const String &p_text);
+	void _close_surface(size_t p_index);
+	void _draw_surface(size_t p_index);
+	void _paint_surface(const Surface &p_surface, int p_background);
+	int _get_background() const;
 	Control *_find_in(Node *p_node, const Vector2 &p_point, const Vector2 &p_origin, bool p_as_popup) const;
 	void _set_hovered(Control *p_control);
 	void _update_hover();
@@ -57,7 +80,7 @@ class Window : public Node {
 	void _key_input(const Ref<InputEventKey> &p_event);
 	void _collect_focusable(Node *p_node, std::vector<Control *> &r_list) const;
 	void _theme_changed(Node *p_node);
-	void _handle_event(const Dictionary &p_event);
+	void _handle_event(const Dictionary &p_event, const Vector2 &p_offset);
 
 protected:
 	static void _bind_methods();
@@ -93,11 +116,18 @@ public:
 	UI_FIELD_BOOL(headless, ) // Never opened; layout and push_input() work.
 	UI_FIELD_BOOL(transparent_bg, ) // Not cleared; draw in the draw_background signal.
 	UI_FIELD_BOOL(auto_accept_quit, )
+	UI_FIELD_BOOL(embed_popups, queue_redraw()) // Draws popups and tooltips in the window itself.
 	UI_FIELD(String, rendering_backend, )
 	bool is_open() const { return opened; }
 	// Hides a window; the root's opens again at the next frame.
 	void close();
 	void wait_events(int p_msec);
+
+	// Drawn again at the next frame, or at a time (SceneTree::get_ticks_msec()).
+	void queue_redraw() { dirty = true; }
+	void queue_redraw_at(double p_msec);
+	// Where popups may be, in this window's coordinates: the screen, or the window for embedded ones.
+	Rect2 get_popup_area(const Vector2 &p_near) const;
 
 	// Sends an event through the controls, with its position in the window.
 	void push_input(const Ref<InputEvent> &p_event);
@@ -120,7 +150,7 @@ public:
 };
 
 // A panel over the rest of the window that closes when something else is clicked. Its size
-// is its content's. Unlike Godot's it is a Control, not a window of its own.
+// is its content's. Unlike Godot's it is a Control, though it may go past the window's edge.
 class Popup : public Container {
 	FZCLASS(Popup, Container)
 
@@ -134,7 +164,7 @@ protected:
 
 public:
 	Popup();
-	// At a rectangle in the window; its size is at least the content's.
+	// At a rectangle in the window's coordinates; its size is at least the content's.
 	void popup(const Rect2 &p_rect);
 	void popup_centered(const Vector2 &p_minimum_size);
 	void _keep_in_window();
