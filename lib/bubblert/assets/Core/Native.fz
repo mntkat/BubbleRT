@@ -9,286 +9,286 @@ namespace BubbleRT.Core;
 // A boxed engine value, as bound methods return them. Convert with the as* methods.
 @require("bubblert.Variant")
 public foreign class Variant {
-	public function new(value : Any);
-	public static function fromFloat64(value : Float) : Variant;
-	public static function fromInt64(value : Int) : Variant;
-	public static function fromString(value : String) : Variant;
-	public static function fromArrayList(value : ArrayList) : Variant;
-	public static function fromObject(value : Any) : Variant;
-	public static function fromReference(value : Any) : Variant;
-	public static function fromTable(value : Any) : Variant;
-	public static function fromFunction(value : Any) : Variant;
+	public func new(value : Any);
+	public static func fromFloat64(value : Float) : Variant;
+	public static func fromInt64(value : Int) : Variant;
+	public static func fromString(value : String) : Variant;
+	public static func fromArrayList(value : ArrayList) : Variant;
+	public static func fromObject(value : Any) : Variant;
+	public static func fromReference(value : Any) : Variant;
+	public static func fromTable(value : Any) : Variant;
+	public static func fromFunction(value : Any) : Variant;
 	// The name of a VariantType ("int", "Dictionary", ...).
-	public static function getTypeName(type : Int) : String;
+	public static func getTypeName(type : Int) : String;
 
-	public function getType() : Int;
-	public function asString() : String;
-	public function asInt() : Int;
-	public function asInt32() : Int;
-	public function asFloat() : Float;
-	public function asBool() : Bool;
-	public function asVector2() : Vector2;
-	public function asVector2i() : Vector2i;
-	public function asRect2() : Rect2;
-	public function asRect2i() : Rect2i;
-	public function asColor() : Color;
-	public function asArrayList() : ArrayList;
-	public function asDictionary() : NativeDictionary;
-	public function asCallable() : Callable;
-	public function asSignal() : Signal;
-	public function asObject() : NativeObject;
-	public function asReference() : NativeReference;
+	public func getType() : Int;
+	public func asString() : String;
+	public func asInt() : Int;
+	public func asInt32() : Int;
+	public func asFloat() : Float;
+	public func asBool() : Bool;
+	public func asVector2() : Vector2;
+	public func asVector2i() : Vector2i;
+	public func asRect2() : Rect2;
+	public func asRect2i() : Rect2i;
+	public func asColor() : Color;
+	public func asArrayList() : ArrayList;
+	public func asDictionary() : NativeDictionary;
+	public func asCallable() : Callable;
+	public func asSignal() : Signal;
+	public func asObject() : NativeObject;
+	public func asReference() : NativeReference;
 	// The Lua table behind a value that came from one, or null.
-	public function asTable() : Any;
-	public function asFunction() : Any;
+	public func asTable() : Any;
+	public func asFunction() : Any;
 	// The plain value: numbers, strings and booleans as they are, objects as NativeObject or
 	// NativeReference, arrays and dictionaries as Lua tables.
-	public function asAny() : Any;
-	public function isNull() : Bool;
-	public function toString() : String;
-	public function toJson(?indent : String) : String;
-	public function eq(other : Any) : Bool;
-	public function hash() : Int;
-	public function duplicate(?deep : Bool) : Variant;
+	public func asAny() : Any;
+	public func isNull() : Bool;
+	public func toString() : String;
+	public func toJson(?indent : String) : String;
+	public func eq(other : Any) : Bool;
+	public func hash() : Int;
+	public func duplicate(?deep : Bool) : Variant;
 }
 
 // The engine's Array: 0-based, holding Variants.
 @require("bubblert.ArrayList")
 public foreign class ArrayList {
 	// Empty, or a copy of a 1-based Lua table.
-	public function new(?items : Any);
-	public function append(value : Any) : Void;
-	public function appendArray(other : ArrayList) : Void;
-	public function assign(other : ArrayList) : Void;
-	public function back() : Variant;
-	public function bsearch(value : Any, ?before : Bool) : Int;
-	public function clear() : Void;
-	public function count(?value : Any) : Int;
-	public function duplicate(?deep : Bool) : ArrayList;
-	public function erase(value : Any) : Void;
-	public function fill(value : Any) : Void;
-	public function filter(method : Any) : ArrayList;
-	public function map(method : Any) : ArrayList;
-	public function find(value : Any, ?from : Int) : Int;
-	public function front() : Variant;
-	public function get(index : Int) : Variant;
-	public function has(value : Any) : Bool;
-	public function hash() : Int;
-	public function insert(index : Int, value : Any) : Void;
-	public function isEmpty() : Bool;
-	public function isReadOnly() : Bool;
-	public function makeReadOnly() : Void;
-	public function max() : Variant;
-	public function min() : Variant;
-	public function pickRandom() : Variant;
-	public function popAt(index : Int) : Variant;
-	public function popBack() : Variant;
-	public function popFront() : Variant;
-	public function pushBack(value : Any) : Void;
-	public function pushFront(value : Any) : Void;
-	public function removeAt(index : Int) : Void;
-	public function resize(size : Int) : Void;
-	public function reverse() : Void;
-	public function rfind(value : Any, ?from : Int) : Int;
-	public function set(index : Int, value : Any) : Void;
-	public function shuffle() : Void;
-	public function size() : Int;
-	public function slice(begin : Int, ?end : Int, ?step : Int, ?deep : Bool) : ArrayList;
-	public function sort(?method : Any) : Void;
-	public function sortCustom(method : Any) : Void;
+	public func new(?items : Any);
+	public func append(value : Any) : Void;
+	public func appendArray(other : ArrayList) : Void;
+	public func assign(other : ArrayList) : Void;
+	public func back() : Variant;
+	public func bsearch(value : Any, ?before : Bool) : Int;
+	public func clear() : Void;
+	public func count(?value : Any) : Int;
+	public func duplicate(?deep : Bool) : ArrayList;
+	public func erase(value : Any) : Void;
+	public func fill(value : Any) : Void;
+	public func filter(method : Any) : ArrayList;
+	public func map(method : Any) : ArrayList;
+	public func find(value : Any, ?from : Int) : Int;
+	public func front() : Variant;
+	public func get(index : Int) : Variant;
+	public func has(value : Any) : Bool;
+	public func hash() : Int;
+	public func insert(index : Int, value : Any) : Void;
+	public func isEmpty() : Bool;
+	public func isReadOnly() : Bool;
+	public func makeReadOnly() : Void;
+	public func max() : Variant;
+	public func min() : Variant;
+	public func pickRandom() : Variant;
+	public func popAt(index : Int) : Variant;
+	public func popBack() : Variant;
+	public func popFront() : Variant;
+	public func pushBack(value : Any) : Void;
+	public func pushFront(value : Any) : Void;
+	public func removeAt(index : Int) : Void;
+	public func resize(size : Int) : Void;
+	public func reverse() : Void;
+	public func rfind(value : Any, ?from : Int) : Int;
+	public func set(index : Int, value : Any) : Void;
+	public func shuffle() : Void;
+	public func size() : Int;
+	public func slice(begin : Int, ?end : Int, ?step : Int, ?deep : Bool) : ArrayList;
+	public func sort(?method : Any) : Void;
+	public func sortCustom(method : Any) : Void;
 	// A 1-based Lua table copy.
-	public function toTable() : Any;
-	public function toString() : String;
-	public function eq(other : ArrayList) : Bool;
+	public func toTable() : Any;
+	public func toString() : String;
+	public func eq(other : ArrayList) : Bool;
 }
 
 // The engine's Dictionary (fizzle's own Dictionary<K, V> is a different type).
 @require("bubblert.Dictionary")
 public foreign class NativeDictionary {
 	// Empty, or a copy of a Lua table.
-	public function new(?items : Any);
-	public function assign(other : NativeDictionary) : Void;
-	public function clear() : Void;
-	public function duplicate(?deep : Bool) : NativeDictionary;
-	public function erase(key : Any) : Bool;
-	public function findKey(value : Any) : Variant;
-	public function get(key : Any, ?fallback : Any) : Variant;
-	public function getOrAdd(key : Any, ?fallback : Any) : Variant;
-	public function has(key : Any) : Bool;
-	public function hasAll(keys : ArrayList) : Bool;
-	public function hash() : Int;
-	public function isEmpty() : Bool;
-	public function isReadOnly() : Bool;
-	public function keys() : ArrayList;
-	public function makeReadOnly() : Void;
-	public function merge(other : NativeDictionary, ?overwrite : Bool) : Void;
-	public function merged(other : NativeDictionary, ?overwrite : Bool) : NativeDictionary;
-	public function recursiveEqual(other : NativeDictionary, ?recursionCount : Int) : Bool;
-	public function set(key : Any, value : Any) : Void;
-	public function size() : Int;
-	public function sort() : Void;
-	public function values() : ArrayList;
-	public function toTable() : Any;
-	public function toString() : String;
-	public function eq(other : NativeDictionary) : Bool;
+	public func new(?items : Any);
+	public func assign(other : NativeDictionary) : Void;
+	public func clear() : Void;
+	public func duplicate(?deep : Bool) : NativeDictionary;
+	public func erase(key : Any) : Bool;
+	public func findKey(value : Any) : Variant;
+	public func get(key : Any, ?fallback : Any) : Variant;
+	public func getOrAdd(key : Any, ?fallback : Any) : Variant;
+	public func has(key : Any) : Bool;
+	public func hasAll(keys : ArrayList) : Bool;
+	public func hash() : Int;
+	public func isEmpty() : Bool;
+	public func isReadOnly() : Bool;
+	public func keys() : ArrayList;
+	public func makeReadOnly() : Void;
+	public func merge(other : NativeDictionary, ?overwrite : Bool) : Void;
+	public func merged(other : NativeDictionary, ?overwrite : Bool) : NativeDictionary;
+	public func recursiveEqual(other : NativeDictionary, ?recursionCount : Int) : Bool;
+	public func set(key : Any, value : Any) : Void;
+	public func size() : Int;
+	public func sort() : Void;
+	public func values() : ArrayList;
+	public func toTable() : Any;
+	public func toString() : String;
+	public func eq(other : NativeDictionary) : Bool;
 }
 
 // Members shared by NativeObject and NativeReference.
 @require("bubblert.NativeObject")
 public foreign class NativeBase {
-	public function call(method : String, ?args : ArrayList) : Variant;
-	public function get(property : String) : Variant;
-	public function set(property : String, value : Any) : Void;
-	public function getClass() : String;
-	public function isClass(className : String) : Bool;
-	public function getMeta(name : String, ?fallback : Any) : Variant;
-	public function getMetaList() : ArrayList;
-	public function getMethodArgumentCount(method : String) : Int;
-	public function getMethodList() : ArrayList;
-	public function getPropertyList() : ArrayList;
-	public function getSignalList() : ArrayList;
-	public function hasMeta(name : String) : Bool;
-	public function hasMethod(name : String) : Bool;
-	public function hasSignal(name : String) : Bool;
-	public function setMeta(name : String, value : Any) : Void;
-	public function getSignal(name : String) : Signal;
-	// Connects a signal to a function, a Callable or a (table, method) Callable. Returns an Error.
-	public function connect(signal : String, target : Any, ?flags : Int) : Int;
-	public function emitSignal(signal : String, ?args : ArrayList) : Int;
-	public function getInstanceId() : Int;
-	public function isNull() : Bool;
-	public function eq(other : Any) : Bool;
-	public function toString() : String;
-	public static function callStatic(className : String, method : String, ?args : ArrayList) : Variant;
+	public func call(method : String, ?args : ArrayList) : Variant;
+	public func get(property : String) : Variant;
+	public func set(property : String, value : Any) : Void;
+	public func getClass() : String;
+	public func isClass(className : String) : Bool;
+	public func getMeta(name : String, ?fallback : Any) : Variant;
+	public func getMetaList() : ArrayList;
+	public func getMethodArgumentCount(method : String) : Int;
+	public func getMethodList() : ArrayList;
+	public func getPropertyList() : ArrayList;
+	public func getSignalList() : ArrayList;
+	public func hasMeta(name : String) : Bool;
+	public func hasMethod(name : String) : Bool;
+	public func hasSignal(name : String) : Bool;
+	public func setMeta(name : String, value : Any) : Void;
+	public func getSignal(name : String) : Signal;
+	// Connects a signal to a func, a Callable or a (table, method) Callable. Returns an Error.
+	public func connect(signal : String, target : Any, ?flags : Int) : Int;
+	public func emitSignal(signal : String, ?args : ArrayList) : Int;
+	public func getInstanceId() : Int;
+	public func isNull() : Bool;
+	public func eq(other : Any) : Bool;
+	public func toString() : String;
+	public static func callStatic(className : String, method : String, ?args : ArrayList) : Variant;
 }
 
 // An engine object that is freed by hand.
 @require("bubblert.NativeObject")
 public foreign class NativeObject extends NativeBase {
 	// scriptType must be 0 (a native class).
-	public function new(className : String, ?args : ArrayList, ?scriptType : Int);
-	public function free() : Void;
+	public func new(className : String, ?args : ArrayList, ?scriptType : Int);
+	public func free() : Void;
 	// An Engine singleton, or a null object.
-	public static function getService(name : String) : NativeObject;
+	public static func getService(name : String) : NativeObject;
 }
 
 // A reference-counted engine object, freed when nothing holds it.
 @require("bubblert.NativeReference")
 public foreign class NativeReference extends NativeBase {
-	public function new(className : String, ?args : ArrayList, ?scriptType : Int);
-	public function isValid() : Bool;
+	public func new(className : String, ?args : ArrayList, ?scriptType : Int);
+	public func isValid() : Bool;
 }
 
 @require("bubblert.Callable")
 public foreign class Callable {
 	// Callable.new(fn), Callable.new(object, "method") or Callable.new(nativeObject, "method").
-	public function new(target : Any, ?method : String);
-	public function bind(args : ArrayList) : Callable;
-	public function call(?args : ArrayList) : Variant;
-	public function callDeferred(?args : ArrayList) : Void;
-	public function getArgumentCount() : Int;
-	public function getBoundArguments() : ArrayList;
-	public function getBoundArgumentsCount() : Int;
-	public function getMethod() : String;
-	public function getObject() : NativeObject;
-	public function getReference() : NativeReference;
-	public function getUnboundArgumentsCount() : Int;
-	public function hash() : Int;
-	public function isCustom() : Bool;
-	public function isNull() : Bool;
-	public function isStandard() : Bool;
-	public function isValid() : Bool;
-	public function unbind(count : Int) : Callable;
-	public function eq(other : Callable) : Bool;
-	public function toString() : String;
+	public func new(target : Any, ?method : String);
+	public func bind(args : ArrayList) : Callable;
+	public func call(?args : ArrayList) : Variant;
+	public func callDeferred(?args : ArrayList) : Void;
+	public func getArgumentCount() : Int;
+	public func getBoundArguments() : ArrayList;
+	public func getBoundArgumentsCount() : Int;
+	public func getMethod() : String;
+	public func getObject() : NativeObject;
+	public func getReference() : NativeReference;
+	public func getUnboundArgumentsCount() : Int;
+	public func hash() : Int;
+	public func isCustom() : Bool;
+	public func isNull() : Bool;
+	public func isStandard() : Bool;
+	public func isValid() : Bool;
+	public func unbind(count : Int) : Callable;
+	public func eq(other : Callable) : Bool;
+	public func toString() : String;
 }
 
 @require("bubblert.Signal")
 public foreign class Signal {
-	public function new(?object : Any, ?name : String);
-	public function connect(target : Any, ?flags : Int) : Int;
-	public function disconnect(target : Any) : Void;
-	public function emit(?args : ArrayList) : Void;
-	public function getConnections() : ArrayList;
-	public function getName() : String;
-	public function getObject() : NativeObject;
-	public function getReference() : NativeReference;
-	public function hasConnections() : Bool;
-	public function isConnected(target : Any) : Bool;
-	public function isNull() : Bool;
-	public function eq(other : Signal) : Bool;
-	public function toString() : String;
+	public func new(?object : Any, ?name : String);
+	public func connect(target : Any, ?flags : Int) : Int;
+	public func disconnect(target : Any) : Void;
+	public func emit(?args : ArrayList) : Void;
+	public func getConnections() : ArrayList;
+	public func getName() : String;
+	public func getObject() : NativeObject;
+	public func getReference() : NativeReference;
+	public func hasConnections() : Bool;
+	public func isConnected(target : Any) : Bool;
+	public func isNull() : Bool;
+	public func eq(other : Signal) : Bool;
+	public func toString() : String;
 }
 
 @require("bubblert.Vector2")
 public foreign class Vector2 {
 	public var x : Float;
 	public var y : Float;
-	public function new(?x : Float, ?y : Float);
-	public static function zero() : Vector2;
-	public function normalize() : Void;
-	public function normalized() : Vector2;
-	public function isNormalized() : Bool;
-	public function length() : Float;
-	public function lengthSquared() : Float;
-	public function limitLength(?length : Float) : Vector2;
-	public function min(other : Vector2) : Vector2;
-	public function max(other : Vector2) : Vector2;
-	public function distanceTo(other : Vector2) : Float;
-	public function distanceSquaredTo(other : Vector2) : Float;
-	public function directionTo(other : Vector2) : Vector2;
-	public function angleTo(other : Vector2) : Float;
-	public function angleToPoint(other : Vector2) : Float;
-	public function dot(other : Vector2) : Float;
-	public function cross(other : Vector2) : Float;
-	public function posmod(mod : Float) : Vector2;
-	public function posmodv(mod : Vector2) : Vector2;
-	public function project(other : Vector2) : Vector2;
-	public function lerp(to : Vector2, weight : Float) : Vector2;
-	public function moveToward(to : Vector2, delta : Float) : Vector2;
-	public function slide(normal : Vector2) : Vector2;
-	public function bounce(normal : Vector2) : Vector2;
-	public function reflect(normal : Vector2) : Vector2;
-	public function isEqualApprox(other : Vector2) : Bool;
-	public function isZeroApprox() : Bool;
-	public function isFinite() : Bool;
-	public function angle() : Float;
-	public function abs() : Vector2;
-	public function rotated(angle : Float) : Vector2;
-	public function orthogonal() : Vector2;
-	public function sign() : Vector2;
-	public function floor() : Vector2;
-	public function ceil() : Vector2;
-	public function round() : Vector2;
-	public function snapped(step : Vector2) : Vector2;
-	public function clamp(min : Vector2, max : Vector2) : Vector2;
-	public function aspect() : Float;
-	public function toString() : String;
-	public function eq(other : Vector2) : Bool;
-	public function lt(other : Vector2) : Bool;
-	public function lte(other : Vector2) : Bool;
-	public function gt(other : Vector2) : Bool;
-	public function gte(other : Vector2) : Bool;
+	public func new(?x : Float, ?y : Float);
+	public static func zero() : Vector2;
+	public func normalize() : Void;
+	public func normalized() : Vector2;
+	public func isNormalized() : Bool;
+	public func length() : Float;
+	public func lengthSquared() : Float;
+	public func limitLength(?length : Float) : Vector2;
+	public func min(other : Vector2) : Vector2;
+	public func max(other : Vector2) : Vector2;
+	public func distanceTo(other : Vector2) : Float;
+	public func distanceSquaredTo(other : Vector2) : Float;
+	public func directionTo(other : Vector2) : Vector2;
+	public func angleTo(other : Vector2) : Float;
+	public func angleToPoint(other : Vector2) : Float;
+	public func dot(other : Vector2) : Float;
+	public func cross(other : Vector2) : Float;
+	public func posmod(mod : Float) : Vector2;
+	public func posmodv(mod : Vector2) : Vector2;
+	public func project(other : Vector2) : Vector2;
+	public func lerp(to : Vector2, weight : Float) : Vector2;
+	public func moveToward(to : Vector2, delta : Float) : Vector2;
+	public func slide(normal : Vector2) : Vector2;
+	public func bounce(normal : Vector2) : Vector2;
+	public func reflect(normal : Vector2) : Vector2;
+	public func isEqualApprox(other : Vector2) : Bool;
+	public func isZeroApprox() : Bool;
+	public func isFinite() : Bool;
+	public func angle() : Float;
+	public func abs() : Vector2;
+	public func rotated(angle : Float) : Vector2;
+	public func orthogonal() : Vector2;
+	public func sign() : Vector2;
+	public func floor() : Vector2;
+	public func ceil() : Vector2;
+	public func round() : Vector2;
+	public func snapped(step : Vector2) : Vector2;
+	public func clamp(min : Vector2, max : Vector2) : Vector2;
+	public func aspect() : Float;
+	public func toString() : String;
+	public func eq(other : Vector2) : Bool;
+	public func lt(other : Vector2) : Bool;
+	public func lte(other : Vector2) : Bool;
+	public func gt(other : Vector2) : Bool;
+	public func gte(other : Vector2) : Bool;
 }
 
 @require("bubblert.Vector2i")
 public foreign class Vector2i {
 	public var x : Int;
 	public var y : Int;
-	public function new(?x : Int, ?y : Int);
-	public static function zero() : Vector2i;
-	public function abs() : Vector2i;
-	public function aspect() : Float;
-	public function clamp(min : Vector2i, max : Vector2i) : Vector2i;
-	public function length() : Float;
-	public function lengthSquared() : Int;
-	public function max(other : Vector2i) : Vector2i;
-	public function min(other : Vector2i) : Vector2i;
-	public function maxAxisIndex() : Int;
-	public function minAxisIndex() : Int;
-	public function sign() : Vector2i;
-	public function toString() : String;
-	public function eq(other : Vector2i) : Bool;
+	public func new(?x : Int, ?y : Int);
+	public static func zero() : Vector2i;
+	public func abs() : Vector2i;
+	public func aspect() : Float;
+	public func clamp(min : Vector2i, max : Vector2i) : Vector2i;
+	public func length() : Float;
+	public func lengthSquared() : Int;
+	public func max(other : Vector2i) : Vector2i;
+	public func min(other : Vector2i) : Vector2i;
+	public func maxAxisIndex() : Int;
+	public func minAxisIndex() : Int;
+	public func sign() : Vector2i;
+	public func toString() : String;
+	public func eq(other : Vector2i) : Bool;
 }
 
 @require("bubblert.Rect2")
@@ -296,23 +296,23 @@ public foreign class Rect2 {
 	public var position : Vector2;
 	public var size : Vector2;
 	public var end : Vector2;
-	public function new(?x : Any, ?y : Any, ?width : Float, ?height : Float);
-	public function abs() : Rect2;
-	public function encloses(other : Rect2) : Bool;
-	public function expand(to : Vector2) : Rect2;
-	public function getArea() : Float;
-	public function getCenter() : Vector2;
-	public function grow(amount : Float) : Rect2;
-	public function growIndividual(left : Float, top : Float, right : Float, bottom : Float) : Rect2;
-	public function growSide(side : Int, amount : Float) : Rect2;
-	public function hasArea() : Bool;
-	public function hasPoint(point : Vector2) : Bool;
-	public function intersection(other : Rect2) : Rect2;
-	public function intersects(other : Rect2, ?includeBorders : Bool) : Bool;
-	public function isEqualApprox(other : Rect2) : Bool;
-	public function merge(other : Rect2) : Rect2;
-	public function toString() : String;
-	public function eq(other : Rect2) : Bool;
+	public func new(?x : Any, ?y : Any, ?width : Float, ?height : Float);
+	public func abs() : Rect2;
+	public func encloses(other : Rect2) : Bool;
+	public func expand(to : Vector2) : Rect2;
+	public func getArea() : Float;
+	public func getCenter() : Vector2;
+	public func grow(amount : Float) : Rect2;
+	public func growIndividual(left : Float, top : Float, right : Float, bottom : Float) : Rect2;
+	public func growSide(side : Int, amount : Float) : Rect2;
+	public func hasArea() : Bool;
+	public func hasPoint(point : Vector2) : Bool;
+	public func intersection(other : Rect2) : Rect2;
+	public func intersects(other : Rect2, ?includeBorders : Bool) : Bool;
+	public func isEqualApprox(other : Rect2) : Bool;
+	public func merge(other : Rect2) : Rect2;
+	public func toString() : String;
+	public func eq(other : Rect2) : Bool;
 }
 
 @require("bubblert.Rect2i")
@@ -320,17 +320,17 @@ public foreign class Rect2i {
 	public var position : Vector2i;
 	public var size : Vector2i;
 	public var end : Vector2i;
-	public function new(?x : Any, ?y : Any, ?width : Int, ?height : Int);
-	public function encloses(other : Rect2i) : Bool;
-	public function getArea() : Int;
-	public function getCenter() : Vector2i;
-	public function hasArea() : Bool;
-	public function hasPoint(point : Vector2i) : Bool;
-	public function intersection(other : Rect2i) : Rect2i;
-	public function intersects(other : Rect2i) : Bool;
-	public function merge(other : Rect2i) : Rect2i;
-	public function toString() : String;
-	public function eq(other : Rect2i) : Bool;
+	public func new(?x : Any, ?y : Any, ?width : Int, ?height : Int);
+	public func encloses(other : Rect2i) : Bool;
+	public func getArea() : Int;
+	public func getCenter() : Vector2i;
+	public func hasArea() : Bool;
+	public func hasPoint(point : Vector2i) : Bool;
+	public func intersection(other : Rect2i) : Rect2i;
+	public func intersects(other : Rect2i) : Bool;
+	public func merge(other : Rect2i) : Rect2i;
+	public func toString() : String;
+	public func eq(other : Rect2i) : Bool;
 }
 
 @require("bubblert.Color")
@@ -339,39 +339,39 @@ public foreign class Color {
 	public var g : Float;
 	public var b : Float;
 	public var a : Float;
-	public function new(?r : Any, ?g : Float, ?b : Float, ?a : Float);
-	public static function hex(value : Int) : Color;
-	public static function html(text : String) : Color;
-	public static function htmlIsValid(text : String) : Bool;
-	public static function fromString(text : String, ?fallback : Color) : Color;
-	public static function fromHSV(h : Float, s : Float, v : Float, ?a : Float) : Color;
-	public function blend(over : Color) : Color;
-	public function clamp(?min : Color, ?max : Color) : Color;
-	public function darkened(amount : Float) : Color;
-	public function lightened(amount : Float) : Color;
-	public function inverted() : Color;
-	public function lerp(to : Color, weight : Float) : Color;
-	public function getLuminance() : Float;
-	public function isEqualApprox(other : Color) : Bool;
-	public function toRgba32() : Int;
-	public function toArgb32() : Int;
-	public function toHtml(?withAlpha : Bool) : String;
-	public function toString() : String;
-	public function eq(other : Color) : Bool;
+	public func new(?r : Any, ?g : Float, ?b : Float, ?a : Float);
+	public static func hex(value : Int) : Color;
+	public static func html(text : String) : Color;
+	public static func htmlIsValid(text : String) : Bool;
+	public static func fromString(text : String, ?fallback : Color) : Color;
+	public static func fromHSV(h : Float, s : Float, v : Float, ?a : Float) : Color;
+	public func blend(over : Color) : Color;
+	public func clamp(?min : Color, ?max : Color) : Color;
+	public func darkened(amount : Float) : Color;
+	public func lightened(amount : Float) : Color;
+	public func inverted() : Color;
+	public func lerp(to : Color, weight : Float) : Color;
+	public func getLuminance() : Float;
+	public func isEqualApprox(other : Color) : Bool;
+	public func toRgba32() : Int;
+	public func toArgb32() : Int;
+	public func toHtml(?withAlpha : Bool) : String;
+	public func toString() : String;
+	public func eq(other : Color) : Bool;
 }
 
-// The runtime's own functions (the Lua module "bubblert").
+// The runtime's own funcs (the Lua module "bubblert").
 @require("bubblert")
 public foreign class Host {
-	public static function getIoManager() : NativeReference;
-	public static function getAppName() : String;
-	public static function getAppType() : String;
-	public static function getArgs() : ArrayList;
+	public static func getIoManager() : NativeReference;
+	public static func getAppName() : String;
+	public static func getAppType() : String;
+	public static func getArgs() : ArrayList;
 	// A file's text through the app's file system, or null.
-	public static function readfile(path : String) : String;
+	public static func readfile(path : String) : String;
 	// Deep conversions between fizzle arrays and dictionaries and ArrayList/NativeDictionary.
-	public static function toNative(value : Any) : Any;
-	public static function toFizzle(value : Any) : Any;
+	public static func toNative(value : Any) : Any;
+	public static func toFizzle(value : Any) : Any;
 	// The binding class of an engine value ("NativeObject", "Variant", ...), or null.
-	public static function nativeKind(value : Any) : String;
+	public static func nativeKind(value : Any) : String;
 }
