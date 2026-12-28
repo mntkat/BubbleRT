@@ -176,13 +176,51 @@ local function check_popups(backend)
 	assert(not r("is_open"), "closed with a popup open")
 end
 
+-- An app in a web page has one window: popups are drawn in it, and others do not open.
+local function check_embedded(backend)
+	local tree = NativeReference.new("SceneTree")
+	local root = tree:get("root"):asObject()
+	root:set("hidden", true) root:set("resizable", false) root:set("size", Vector2i.new(220, 100)) root:set("rendering_backend", backend)
+	local w = NativeObject.new("Widget")
+	assert(call(w, "parse_markup", [[<bxml fullscreen="true"><body>
+		<ColorRect fullRect="true" color="#ff0000"/>
+		<Window name="tool" title="Tool" size="240, 150" visible="false"/>
+		<PopupPanel name="popup">
+			<Control customMinimumSize="60, 40">
+				<ColorRect fullRect="true" color="#00ff00"/>
+				<Control name="last"/>
+			</Control>
+		</PopupPanel>
+	</body></bxml>]]), call(w, "get_error"))
+	root:call("add_child", { w })
+	local function frame() tree:call("process", { 0.016 }) end
+	frame()
+	local popup, tool, main = child(w, "popup"), child(w, "tool"), r("get_window")
+	local id, width, seen
+	child(w, "last"):connect("draw", function()
+		id, width, seen = r("get_window"), r("get_width"), r("get_pixel", 130, 50)
+	end)
+	popup:call("popup", { Rect2.new(100, 30, 0, 0) }) frame()
+	assert(id == main and width == 220 and seen == 0x00ff00, "embedded popup")
+	popup:call("hide", {})
+	print("     (the next error is expected)")
+	call(tool, "show") frame()
+	assert(not call(tool, "is_open") and call(root, "is_open"), "a second window")
+	call(root, "close")
+	assert(not r("is_open"), "closed")
+end
+
 local ran = 0
 for _, name in ipairs(r("get_backends")) do
 	if r("open_window", 64, 64, "probe", name, 1) then
 		r("close_window")
-		check(name)
-		collectgarbage("collect")
-		check_popups(name)
+		if r("is_embedded") then
+			check_embedded(name)
+		else
+			check(name)
+			collectgarbage("collect")
+			check_popups(name)
+		end
 		collectgarbage("collect")
 		assert(not r("is_open"), name .. ": still open")
 		print("ok   UI windows " .. name)

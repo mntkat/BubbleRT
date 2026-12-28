@@ -1,18 +1,13 @@
 #include "window.h"
 
+#include "../core/os_sync.h"
 #include "../core/scene_tree.h"
 
 #include <algorithm>
 #include <math.h>
 
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
-
 static const double DOUBLE_CLICK_MSEC = 400;
+static const double NO_CLICK = -1e9; // Long ago, even for a clock that counts from when the program started.
 static const double TOOLTIP_MSEC = 500;
 
 Window::Window() :
@@ -21,7 +16,7 @@ Window::Window() :
 		visible(true), transient(false), exclusive(false), position_set(false), main(false), focused(false),
 		show_pending(false), os_id(0), owner_id(0), mouse_source(0), embed_popups(false), dirty(true), redraw_at(0),
 		rendering_backend("auto"), theme_generation(-1), cursor(0), button_mask(0), last_button(0), mouse(-1, -1),
-		hover_since(0), last_click_time(0), mouse_inside(false) {}
+		hover_since(0), last_click_time(NO_CLICK), mouse_inside(false) {}
 
 Window::~Window() {
 	_close_os_window();
@@ -126,6 +121,7 @@ bool Window::_open() {
 	if (position_set) {
 		_place();
 	}
+	_resized(Render::call("get_width").as_int32(), Render::call("get_height").as_int32()); // A web page has its own idea.
 	return true;
 }
 
@@ -317,11 +313,7 @@ void Window::wait_events(int p_msec) {
 	if (opened) {
 		Render::call("wait_events", p_msec);
 	} else {
-#ifdef _WIN32
-		Sleep((DWORD)fz_max(p_msec, 0));
-#else
-		usleep((useconds_t)fz_max(p_msec, 0) * 1000);
-#endif
+		os_sleep_msec(p_msec);
 	}
 }
 
@@ -682,7 +674,7 @@ void Window::push_input(const Ref<InputEvent> &p_event) {
 	tooltip_shown = false;
 	hover_since = SceneTree::get_ticks_msec() + 1e9; // No tooltip until the mouse moves.
 	if (index >= MOUSE_BUTTON_WHEEL_UP) {
-		last_click_time = 0; // What is under the mouse changes.
+		last_click_time = NO_CLICK; // What is under the mouse changes.
 		Control *target = get_control_at(mouse);
 		if (target) {
 			_send_mouse(target, event);
@@ -712,7 +704,7 @@ void Window::push_input(const Ref<InputEvent> &p_event) {
 		if (!button->is_double_click() && last_button == index && last_click == id && now - last_click_time < DOUBLE_CLICK_MSEC &&
 				last_click_at.distance_to(mouse) < 5) {
 			button->set_double_click(true);
-			last_click_time = 0;
+			last_click_time = NO_CLICK;
 		} else {
 			last_click_time = now;
 		}

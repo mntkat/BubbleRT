@@ -5,6 +5,7 @@ compatibility_minimum = "1.0"
 [libraries]
 windows = "bin/bubblert_sdl12.dll"
 macos = "bin/libbubblert_sdl12.dylib"
+web = "static/sdl12"
 
 [dependencies]
 windows = ["bin/SDL.dll"]

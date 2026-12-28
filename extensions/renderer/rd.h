@@ -22,7 +22,7 @@
 typedef HWND RdWindow;
 #else
 #include <stddef.h>
-typedef void *RdWindow; /* an NSWindow */
+typedef void *RdWindow; /* an NSWindow, or what stands for the canvas of a web page */
 #endif
 
 typedef unsigned int RdColor;
@@ -97,12 +97,12 @@ typedef struct RdBackend {
 
 extern const RdBackend rd_d3d9_backend; /* Windows only */
 extern const RdBackend rd_metal_backend; /* macOS only */
-extern const RdBackend rd_gl11_backend;
+extern const RdBackend rd_gl11_backend; /* these two not in a web page */
 extern const RdBackend rd_gl20_backend;
 extern const RdBackend rd_gles2_backend;
 
-/* Fonts: glyphs rasterized by GDI (rd_font.c) or Core Text (rd_font_coretext.c), independent of the
- * backend. */
+/* Fonts: glyphs rasterized by GDI (rd_font.c), Core Text (rd_font_coretext.c) or a web browser
+ * (rd_font_web.c), independent of the backend. */
 typedef struct RdFont RdFont;
 
 typedef struct {

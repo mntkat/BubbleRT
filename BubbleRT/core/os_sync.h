@@ -1,4 +1,4 @@
-// os_sync.h - atomic reference counts and a mutex, without including <windows.h>.
+// os_sync.h - atomic reference counts, a mutex and sleeping, without including <windows.h>.
 #ifndef FZ_OS_SYNC_H
 #define FZ_OS_SYNC_H
 
@@ -22,6 +22,9 @@ FZ_INLINE long fz_atomic_cas(volatile long *p, long p_exchange, long p_comparand
 	return __sync_val_compare_and_swap(p, p_comparand, p_exchange);
 }
 #endif
+
+// In a web page, this is when the browser shows frames and takes input.
+void os_sleep_msec(int p_msec);
 
 // A thread-safe reference count that never goes below zero.
 class SafeRefCount {

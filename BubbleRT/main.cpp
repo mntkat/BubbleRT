@@ -22,6 +22,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 static const char *USAGE =
 		"BubbleRT - runtime for fizzle apps\n"
 		"\n"
@@ -155,5 +159,8 @@ int main(int argc, char **argv) {
 	unregister_scene_types();
 	NativeExtensionManager::unload_all();
 	unregister_core_types();
+#ifdef __EMSCRIPTEN__
+	emscripten_force_exit(code); // What main() returns is lost if Asyncify has paused it.
+#endif
 	return code;
 }

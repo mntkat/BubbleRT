@@ -1,5 +1,5 @@
 /* rd_window.h - between the Renderer extension's core (renderer.c) and the system's windows,
- * events and desktop (rd_win32.c or rd_cocoa.m).
+ * events and desktop (rd_win32.c, rd_cocoa.m or rd_web.c).
  *
  * Positions are of the drawing area's top-left corner, on the screen, down from the top. They, and
  * sizes, are in units: pixels on Windows, points on macOS, where a Retina display has two pixels to

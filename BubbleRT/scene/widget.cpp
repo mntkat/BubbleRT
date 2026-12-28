@@ -3,6 +3,8 @@
 #include "../core/string_utils.h"
 #include "widgets.h"
 
+#include <stdlib.h>
+
 // Reading the markup
 
 struct BxmlElement {

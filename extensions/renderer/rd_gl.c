@@ -11,6 +11,8 @@
  * through a table of function pointers, because ES functions come from a different library.
  *
  * On macOS, the contexts and windows are in rd_gl_cocoa.m.
+ *
+ * In a web page there is only gles2, over WebGL 1, with the canvas in rd_web.c.
  */
 #include "rd.h"
 #ifdef __APPLE__
@@ -18,6 +20,11 @@
 #include <OpenGL/gl.h>
 #include <dlfcn.h>
 #include "rd_gl_cocoa.h"
+#define APIENTRY
+#elif defined(__EMSCRIPTEN__)
+#include <GLES2/gl2.h>
+#include "rd_gl_cocoa.h"
+#undef APIENTRY
 #define APIENTRY
 #else
 #include <GL/gl.h>
@@ -203,7 +210,7 @@ static int wgl_present(Wgl *w) {
 
 #else
 
-/* ------------------------------------------------------------------ the same, on macOS */
+/* ------------------------------------------------------------------ the same, on macOS and the web */
 
 /* A window besides the main one. All windows share one context. */
 typedef struct {
@@ -293,6 +300,10 @@ static void wgl_target_destroy(Wgl *w, GlTarget *t) {
 /* Windows' names for loading libraries, for the EGL code below. */
 typedef void *HMODULE;
 
+#ifdef __EMSCRIPTEN__
+static void FreeLibrary(HMODULE library) {
+}
+#else
 static void *GetProcAddress(HMODULE library, const char *name) {
 	return dlsym(library, name);
 }
@@ -301,12 +312,14 @@ static void FreeLibrary(HMODULE library) {
 	dlclose(library);
 }
 #endif
+#endif
 
 static void copy_string(char *dst, size_t size, const char *src) {
 	strncpy(dst, src ? src : "", size - 1);
 	dst[size - 1] = 0;
 }
 
+#ifndef __EMSCRIPTEN__
 /* Converts vertex colors (0xAARRGGBB) to RGBA bytes, multiplied by the tint. */
 static unsigned char *scratch_colors;
 static int scratch_capacity;
@@ -336,6 +349,7 @@ static void free_scratch(void) {
 	scratch_colors = NULL;
 	scratch_capacity = 0;
 }
+#endif
 
 static void fill_info(RdInfo *info, const GLubyte *vendor, const GLubyte *renderer, const GLubyte *version,
 		int max_texture, int npot) {
@@ -364,6 +378,7 @@ static GLenum gl_blend_setup(int blend, GLenum *src, GLenum *dst) {
 	}
 }
 
+#ifndef __EMSCRIPTEN__
 /* ================================================================== OpenGL 1.1 */
 
 static Wgl g11;
@@ -559,6 +574,8 @@ static void gl11_draw(const RdState *s, int primitive, RdHandle mesh, const RdVe
 	else glDrawArrays(mode, 0, vertex_count);
 }
 
+#endif
+
 /* OpenGL's rows of RGBA from the bottom, as rows of RGB from the top. */
 static void flip_rgba(const unsigned char *rgba, int w, int h, unsigned char *rgb) {
 	int x, y;
@@ -572,6 +589,7 @@ static void flip_rgba(const unsigned char *rgba, int w, int h, unsigned char *rg
 	}
 }
 
+#ifndef __EMSCRIPTEN__
 static int gl11_read_pixels(int x, int y, int w, int h, unsigned char *rgb) {
 	unsigned char *rgba = (unsigned char *)malloc((size_t)w * h * 4);
 	int ok;
@@ -611,6 +629,7 @@ const RdBackend rd_gl11_backend = {
 	gl11_mesh_create, gl11_mesh_destroy, gl11_draw, gl11_read_pixels, gl11_present,
 	gl11_window_create, gl11_window_destroy, gl11_window_select
 };
+#endif
 
 /* ================================================================== OpenGL 2.0 and ES 2.0 */
 
@@ -669,6 +688,7 @@ typedef struct {
 	void (APIENTRY *VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);
 } GlFuncs;
 
+#ifndef __EMSCRIPTEN__
 static const char *const gl_func_names[] = {
 	"glViewport", "glClearColor", "glClear", "glEnable", "glDisable", "glBlendFunc", "glDepthFunc", "glDepthMask",
 	"glCullFace", "glFrontFace", "glPixelStorei", "glGenTextures", "glDeleteTextures", "glBindTexture",
@@ -680,6 +700,7 @@ static const char *const gl_func_names[] = {
 	"glUniform1i", "glUniform1f", "glUniform3fv", "glUniform4fv", "glUniformMatrix3fv", "glUniformMatrix4fv",
 	"glEnableVertexAttribArray", "glDisableVertexAttribArray", "glVertexAttribPointer"
 };
+#endif
 
 /* EGL, declared here because the Windows SDK has no EGL headers. */
 typedef void *EGLDisplay;
@@ -725,10 +746,14 @@ static GlFuncs G;
 static Wgl gw; /* the WGL context (gl20, or gles2 through WGL), and the windows' sizes with EGL too */
 static Egl ge; /* the EGL context (gles2 through ANGLE) */
 static int using_egl, es;
+#ifdef __EMSCRIPTEN__
+static GLuint stream_vbo, stream_ibo; /* WebGL only draws from buffers */
+#else
 static HMODULE gl_module; /* where GL 1.1 entry points come from */
+#endif
 
 static GLuint program;
-#ifdef __APPLE__
+#ifndef _WIN32
 static GLuint no_texture; /* bound when there is none: the driver complains of an empty sampler */
 #endif
 static GLint u_mvp, u_normal, u_tint, u_lighting, u_light_dir, u_light_color, u_ambient, u_textured, u_texture;
@@ -743,6 +768,23 @@ typedef struct {
 	int vertex_count, index_count;
 } ProgMesh;
 
+#ifdef __EMSCRIPTEN__
+/* Linked in, and with their own types: WebAssembly checks them in calls through pointers. */
+static int load_gl_funcs(char *error) {
+	static const GlFuncs linked = {
+		glViewport, glClearColor, glClear, glEnable, glDisable, glBlendFunc, glDepthFunc, glDepthMask, glCullFace,
+		glFrontFace, glPixelStorei, glGenTextures, glDeleteTextures, glBindTexture, glTexParameteri, glTexImage2D,
+		glDrawArrays, glDrawElements, glReadPixels, glGetString, glGetIntegerv, glGetError, glActiveTexture,
+		glGenBuffers, glDeleteBuffers, glBindBuffer, glBufferData, glCreateShader, glShaderSource, glCompileShader,
+		glGetShaderiv, glGetShaderInfoLog, glDeleteShader, glCreateProgram, glAttachShader, glBindAttribLocation,
+		glLinkProgram, glGetProgramiv, glGetProgramInfoLog, glUseProgram, glDeleteProgram, glGetUniformLocation,
+		glUniform1i, glUniform1f, glUniform3fv, glUniform4fv, glUniformMatrix3fv, glUniformMatrix4fv,
+		glEnableVertexAttribArray, glDisableVertexAttribArray, glVertexAttribPointer
+	};
+	G = linked;
+	return 1;
+}
+#else
 static int proc_is_valid(void *p) {
 	/* Some drivers' wglGetProcAddress returns small numbers or -1 for failure. */
 	return p && p != (void *)1 && p != (void *)2 && p != (void *)3 && p != (void *)-1;
@@ -766,6 +808,7 @@ static int load_gl_funcs(char *error) {
 	}
 	return 1;
 }
+#endif
 
 static const char vertex_shader[] =
 	"uniform mat4 u_mvp;\n"
@@ -882,6 +925,7 @@ static void egl_close(void) {
 	memset(&ge, 0, sizeof(ge));
 }
 
+#ifndef __EMSCRIPTEN__
 #ifdef _WIN32
 #define GLES_LIBRARY "libGLESv2.dll"
 #define EGL_LIBRARY "libEGL.dll"
@@ -925,14 +969,17 @@ static HMODULE load_beside(const char *name) {
 	if (!ge.field) { rd_set_error(error, EGL_LIBRARY " has no %s", name); goto fail; } \
 } while (0)
 
+#endif
+
 static void *egl_window(RdWindow window) {
-#ifdef _WIN32
+#ifndef __APPLE__
 	return window;
 #else
 	return rd_egl_layer(window);
 #endif
 }
 
+#ifndef __EMSCRIPTEN__
 static int egl_open(RdWindow window, int vsync, char *error) {
 	static const EGLint config_attributes[] = {
 		EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, 16,
@@ -989,6 +1036,7 @@ fail:
 	egl_close();
 	return 0;
 }
+#endif
 
 #ifdef _WIN32
 /* An ES 2.0 context from the desktop driver, through WGL_EXT_create_context_es2_profile. */
@@ -1064,7 +1112,11 @@ static int prog_finish_open(int width, int height, RdInfo *info, char *error) {
 	G.EnableVertexAttribArray(A_NORMAL);
 	G.EnableVertexAttribArray(A_COLOR);
 	G.EnableVertexAttribArray(A_UV);
-#ifdef __APPLE__
+#ifdef __EMSCRIPTEN__
+	G.GenBuffers(1, &stream_vbo); /* these go with the context */
+	G.GenBuffers(1, &stream_ibo);
+#endif
+#ifndef _WIN32
 	{
 		static const unsigned char white[4] = {255, 255, 255, 255};
 		G.GenTextures(1, &no_texture); /* goes with the context */
@@ -1076,6 +1128,7 @@ static int prog_finish_open(int width, int height, RdInfo *info, char *error) {
 	return 1;
 }
 
+#ifndef __EMSCRIPTEN__
 static int gl20_open(RdWindow window, int width, int height, int vsync, RdInfo *info, char *error) {
 	es = 0;
 	using_egl = 0;
@@ -1092,6 +1145,20 @@ static int gl20_open(RdWindow window, int width, int height, int vsync, RdInfo *
 	return 1;
 }
 
+#endif
+
+#ifdef __EMSCRIPTEN__
+static int gles2_open(RdWindow window, int width, int height, int vsync, RdInfo *info, char *error) {
+	es = 1;
+	using_egl = 0;
+	if (!wgl_open(&gw, window, width, height, vsync, error)) return 0;
+	if (!prog_finish_open(width, height, info, error)) {
+		prog_close();
+		return 0;
+	}
+	return 1;
+}
+#else
 static int gles2_open(RdWindow window, int width, int height, int vsync, RdInfo *info, char *error) {
 	char egl_error[256];
 	es = 1;
@@ -1128,6 +1195,7 @@ static int gles2_open(RdWindow window, int width, int height, int vsync, RdInfo 
 	}
 	return 1;
 }
+#endif
 
 static int prog_resize(int width, int height) {
 	wgl_resized(&gw, width, height);
@@ -1240,6 +1308,11 @@ static void prog_draw(const RdState *s, int primitive, RdHandle mesh, const RdVe
 	GLenum src, dst, mode = primitive == RD_LINES ? GL_LINES : GL_TRIANGLES;
 	float pv[16], mvp[16];
 	const char *base;
+#ifdef __EMSCRIPTEN__
+	const int buffered = 1;
+#else
+	const int buffered = mesh != NULL;
+#endif
 	if (gl_blend_setup(s->blend, &src, &dst)) {
 		G.Enable(GL_BLEND);
 		G.BlendFunc(src, dst);
@@ -1266,7 +1339,7 @@ static void prog_draw(const RdState *s, int primitive, RdHandle mesh, const RdVe
 	G.Uniform3fv(u_ambient, 1, s->ambient);
 	G.Uniform1f(u_textured, s->texture ? 1.0f : 0.0f);
 	if (s->texture) G.BindTexture(GL_TEXTURE_2D, ((ProgTexture *)s->texture)->name);
-#ifdef __APPLE__
+#ifndef _WIN32
 	else G.BindTexture(GL_TEXTURE_2D, no_texture);
 #endif
 	if (mesh) {
@@ -1278,13 +1351,25 @@ static void prog_draw(const RdState *s, int primitive, RdHandle mesh, const RdVe
 		if (m->ibo) G.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->ibo);
 		indices = NULL;
 	} else {
+#ifdef __EMSCRIPTEN__
+		G.BindBuffer(GL_ARRAY_BUFFER, stream_vbo);
+		G.BufferData(GL_ARRAY_BUFFER, (ptrdiff_t)(sizeof(RdVertex) * vertex_count), vertices, GL_STREAM_DRAW);
+		base = NULL;
+		if (indices && index_count) {
+			G.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, stream_ibo);
+			G.BufferData(GL_ELEMENT_ARRAY_BUFFER, (ptrdiff_t)(sizeof(unsigned short) * index_count), indices, GL_STREAM_DRAW);
+		} else {
+			index_count = 0;
+		}
+#else
 		base = (const char *)vertices;
+#endif
 	}
 	G.VertexAttribPointer(A_POSITION, 3, GL_FLOAT, GL_FALSE, sizeof(RdVertex), base);
 	G.VertexAttribPointer(A_NORMAL, 3, GL_FLOAT, GL_FALSE, sizeof(RdVertex), base + 12);
 	G.VertexAttribPointer(A_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(RdVertex), base + 24);
 	G.VertexAttribPointer(A_UV, 2, GL_FLOAT, GL_FALSE, sizeof(RdVertex), base + 28);
-	if (mesh) {
+	if (buffered) {
 		if (index_count) G.DrawElements(mode, index_count, GL_UNSIGNED_SHORT, NULL);
 		else G.DrawArrays(mode, 0, vertex_count);
 		G.BindBuffer(GL_ARRAY_BUFFER, 0);
@@ -1352,11 +1437,13 @@ static int prog_window_select(RdHandle handle) {
 	return 1;
 }
 
+#ifndef __EMSCRIPTEN__
 const RdBackend rd_gl20_backend = {
 	"gl20", gl20_open, prog_close, prog_resize, prog_clear, prog_texture_create, prog_texture_destroy,
 	prog_mesh_create, prog_mesh_destroy, prog_draw, prog_read_pixels, prog_present,
 	prog_window_create, prog_window_destroy, prog_window_select
 };
+#endif
 
 const RdBackend rd_gles2_backend = {
 	"gles2", gles2_open, prog_close, prog_resize, prog_clear, prog_texture_create, prog_texture_destroy,

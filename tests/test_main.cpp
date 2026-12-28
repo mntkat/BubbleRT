@@ -28,6 +28,8 @@
 
 #ifdef __APPLE__
 #define SAMPLE_PKG "libsample_pkg.dylib"
+#elif defined(__EMSCRIPTEN__)
+#define SAMPLE_PKG "sample_pkg.static" // It is linked in; the file only says so.
 #else
 #define SAMPLE_PKG "sample_pkg.dll"
 #endif
@@ -317,6 +319,9 @@ static void test_extension_config() {
 #ifdef __APPLE__
 #define THIS_OS "macos"
 #define OTHER_OS "windows"
+#elif defined(__EMSCRIPTEN__)
+#define THIS_OS "web"
+#define OTHER_OS "windows"
 #else
 #define THIS_OS "windows"
 #define OTHER_OS "macos"
@@ -577,7 +582,7 @@ static void test_source_dir(const String &p_dir, const String &p_tmp) {
 	CHECK(pkg.has_file("data.txt"));
 	CHECK(!pkg.has_file("notes.txt"));
 	CHECK(!pkg.has_file("src/main.lua"));
-	CHECK_EQ(pkg.get_files().size(), 5); // With header.json and filesystem.json.
+	CHECK_EQ((int)pkg.get_files().size(), 5); // With header.json and filesystem.json.
 
 	// A scriptdir that does not exist stops the build (expected ERROR print).
 	String dir = p_tmp + "/projects/no_src";

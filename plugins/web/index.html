@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BubbleRT</title>
+<link rel="icon" href="data:,">
+<style>
+	:root {
+		color-scheme: light dark;
+		--back: #f4f6f8; --panel: #ffffff; --line: #d5dbe1; --text: #1b2530; --quiet: #5c6a78; --accent: #0b6bcb;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root { --back: #14181d; --panel: #1c2229; --line: #323b45; --text: #e4e9ee; --quiet: #98a5b2; --accent: #6db3ff; }
+	}
+	* { box-sizing: border-box; }
+	body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--back); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+	header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+	h1 { margin: 0 8px 0 0; font-size: 15px; }
+	#title { flex: 1; min-width: 8em; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	button, select { font: inherit; color: inherit; background: var(--back); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; }
+	button:hover:enabled, select:hover { border-color: var(--accent); }
+	button:disabled { opacity: 0.5; }
+	:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+	#stage { position: relative; flex: 1; min-height: 0; }
+	/* A resizable app fills this; another is in its middle. */
+	#app { position: absolute; inset: 0; display: grid; place-items: center; place-items: safe center; overflow: auto; }
+	#message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px; text-align: center; color: var(--quiet); }
+	#stage.dropping { outline: 2px dashed var(--accent); outline-offset: -8px; }
+	details { background: var(--panel); border-top: 1px solid var(--line); }
+	summary { padding: 6px 12px; cursor: pointer; color: var(--quiet); }
+	#output { margin: 0; padding: 0 12px 10px; height: 22vh; overflow: auto; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+	#output .error { color: #b3261e; color: light-dark(#b3261e, #ff9d94); }
+	[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+	<h1>BubbleRT</h1>
+	<select id="samples" aria-label="Samples"><option value="">Samples…</option></select>
+	<button id="open">Open .fzx…</button>
+	<input id="file" type="file" accept=".fzx,.lua,.fz" hidden>
+	<span id="title"></span>
+	<button id="close" disabled>Close app</button>
+</header>
+<div id="stage">
+	<div id="app"></div>
+	<div id="message"><span id="text" role="status">Choose a sample, or drop a .fzx file here.</span><button id="again" hidden>Run again</button></div>
+</div>
+<details id="console"><summary>Output</summary><pre id="output"></pre></details>
+<script type="module">
+	// ?app=<URL of a .fzx> runs it at once; &arg=<text>, any number of times, are its arguments, and
+	// &build=<jspi, asyncify or basic> runs it with that build of the runtime.
+	import { play } from './player.js';
+
+	const $ = (id) => document.getElementById(id);
+	const query = new URLSearchParams(location.search);
+	let running = null; // { app }, with app null while it loads.
+	let last = null;
+
+	function say(text, again = false) {
+		$('message').hidden = !text;
+		$('text').textContent = text;
+		$('again').hidden = !again;
+	}
+
+	function print(text, isError) {
+		const line = document.createElement('div');
+		line.textContent = text;
+		if (isError) line.className = 'error';
+		const output = $('output');
+		output.append(line);
+		while (output.childElementCount > 1000) output.firstChild.remove();
+		output.scrollTop = output.scrollHeight;
+	}
+
+	async function run(options) {
+		if (running) {
+			// The one before gets to close, and to save what it has.
+			const before = running;
+			before.app?.quit();
+			await Promise.race([before.done, new Promise((resolve) => setTimeout(resolve, 1500))]);
+			if (running === before) {
+				// It does not listen. Nothing else ends an app but the page's.
+				if (typeof options.app === 'string') location.search = new URLSearchParams({ app: options.app });
+				else say('The app did not close. Reload the page to run another.');
+				return;
+			}
+		}
+		last = options;
+		const mine = (running = { app: null });
+		let finish;
+		mine.done = new Promise((resolve) => (finish = resolve));
+		$('output').textContent = $('title').textContent = '';
+		say('Loading…');
+		let text, failed = false;
+		try {
+			mine.app = await play({
+				container: $('app'), build: query.get('build') || undefined, onPrint: print,
+				onTitle: (title) => { $('title').textContent = title; }, ...options,
+			});
+			say('');
+			$('close').disabled = false;
+			const code = await mine.app.ended;
+			failed = code !== 0;
+			text = failed ? `The app ended with an error (${code}).` : 'The app has ended.';
+		} catch (error) {
+			console.error(error);
+			print(String(error), true);
+			failed = true;
+			text = error.message;
+		}
+		running = null;
+		$('close').disabled = true;
+		$('app').replaceChildren();
+		if (failed) $('console').open = true;
+		say(text, true);
+		finish();
+	}
+
+	const runFile = async (file) => run({ app: await new Response(file).arrayBuffer(), name: file.name });
+	$('open').onclick = () => $('file').click();
+	$('file').onchange = () => {
+		if ($('file').files.length) runFile($('file').files[0]);
+		$('file').value = '';
+	};
+	$('close').onclick = () => running?.app?.quit();
+	$('again').onclick = () => run(last);
+	$('samples').onchange = () => {
+		const name = $('samples').value;
+		$('samples').value = '';
+		if (name) run({ app: `samples/${name}.fzx` });
+	};
+	addEventListener('dragover', (e) => { e.preventDefault(); $('stage').classList.add('dropping'); });
+	addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('stage').classList.remove('dropping'); });
+	addEventListener('drop', (e) => {
+		e.preventDefault();
+		$('stage').classList.remove('dropping');
+		if (e.dataTransfer.files.length) runFile(e.dataTransfer.files[0]);
+	});
+
+	if (query.get('app')) run({ app: query.get('app'), args: query.getAll('arg') });
+	const samples = await fetch('samples/samples.json').then((r) => (r.ok ? r.json() : [])).catch(() => []);
+	for (const name of samples) $('samples').add(new Option(name.replaceAll('_', ' '), name));
+	$('samples').hidden = !samples.length;
+</script>
+</body>
+</html>

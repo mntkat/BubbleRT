@@ -2,6 +2,7 @@
 
 #include "class_db.h"
 #include "message_queue.h"
+#include "os_sync.h"
 
 #include <algorithm>
 
@@ -10,7 +11,6 @@
 #include <windows.h>
 #else
 #include <time.h>
-#include <unistd.h>
 #endif
 
 double SceneTree::get_ticks_msec() {
@@ -199,11 +199,7 @@ int SceneTree::run() {
 			if (root && root->has_method("wait_events")) {
 				root->call("wait_events", (int)left);
 			} else {
-#ifdef _WIN32
-				Sleep((DWORD)left);
-#else
-				usleep((useconds_t)(left * 1000));
-#endif
+				os_sleep_msec((int)left);
 			}
 		}
 	}

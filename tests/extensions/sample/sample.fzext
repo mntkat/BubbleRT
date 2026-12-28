@@ -6,3 +6,4 @@ compatibility_minimum = "1.0"
 [libraries]
 windows.x86_32 = "bin/sample.dll"
 macos = "bin/libsample.dylib"
+web = "static/sample"

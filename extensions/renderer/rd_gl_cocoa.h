@@ -1,4 +1,5 @@
-/* rd_gl_cocoa.h - OpenGL contexts and windows on macOS, for rd_gl.c.
+/* rd_gl_cocoa.h - OpenGL contexts and windows on macOS, for rd_gl.c. rd_web.c has the first seven too,
+ * for the one window of a web page.
  *
  * One context, without a window, does all the drawing. Each window is a surface: a framebuffer
  * object that is drawn in, and a second context that shows it. So windows share textures and

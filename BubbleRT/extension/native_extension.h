@@ -17,6 +17,9 @@
 // Extensions are loaded from the "extensions" folder next to the executable (or
 // $BUBBLERT_EXTENSIONS), from `--ext <file.fzext>` on the command line, and from inside app
 // and library packages, whose DLLs are first copied to a temporary folder.
+//
+// WebAssembly has no DLLs: there the extensions are linked into the program (see
+// extensions/web/static_extensions.cpp), and `web = "static/<name>"` says which one it is.
 #ifndef FZ_NATIVE_EXTENSION_H
 #define FZ_NATIVE_EXTENSION_H
 
@@ -108,6 +111,10 @@ public:
 	static void initialize_extensions(int p_level);
 	static void deinitialize_extensions(int p_level);
 	static int get_current_level();
+#ifdef __EMSCRIPTEN__
+	// Makes an extension that is linked in known, by the name that .fzext files have for it.
+	static void add_static_extension(const char *p_name, FZInitializationFunction p_entry);
+#endif
 	// Deinitializes and unloads every extension. Call before the core types are unregistered.
 	static void unload_all();
 

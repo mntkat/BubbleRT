@@ -12,7 +12,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#else
+#elif !defined(__EMSCRIPTEN__)
 #include <dlfcn.h>
 #include <unistd.h>
 #endif
@@ -22,14 +22,18 @@
 // ------------------------------------------------------------------ .fzext files
 
 void NativeExtensionConfig::get_features(std::vector<String> &r_tags) {
-#if defined(__APPLE__)
+#if defined(__EMSCRIPTEN__)
+	r_tags.push_back("web");
+#elif defined(__APPLE__)
 	r_tags.push_back("macos");
 #elif defined(_WIN32)
 	r_tags.push_back("windows");
 #else
 	r_tags.push_back("linux");
 #endif
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(__wasm__)
+	r_tags.push_back(sizeof(void *) == 8 ? "wasm64" : "wasm32");
+#elif defined(__aarch64__) || defined(_M_ARM64)
 	r_tags.push_back("arm64");
 #else
 	r_tags.push_back(sizeof(void *) == 8 ? "x86_64" : "x86_32");
@@ -192,6 +196,7 @@ static String _resolve_location(const String &p_base_dir, const String &p_path) 
 	return path_simplify(path_join(p_base_dir, path));
 }
 
+#ifndef __EMSCRIPTEN__
 static String _url_base_dir(const String &p_url) {
 	size_t slash = p_url.rfind('/');
 	size_t scheme = p_url.find("://");
@@ -200,6 +205,7 @@ static String _url_base_dir(const String &p_url) {
 	}
 	return slash == String::npos ? String() : p_url.substr(0, slash);
 }
+#endif
 
 // ------------------------------------------------------------------ extension classes
 
@@ -660,6 +666,23 @@ void NativeExtension::_remove_class(ClassData *p_class) {
 	delete p_class;
 }
 
+#ifdef __EMSCRIPTEN__
+struct StaticExtension {
+	const char *name;
+	FZInitializationFunction entry;
+};
+
+static std::vector<StaticExtension> &_static_extensions() {
+	static std::vector<StaticExtension> list; // Filled before main().
+	return list;
+}
+
+void NativeExtensionManager::add_static_extension(const char *p_name, FZInitializationFunction p_entry) {
+	StaticExtension e = { p_name, p_entry };
+	_static_extensions().push_back(e);
+}
+#endif
+
 Error NativeExtension::open_library(const String &p_library_path, const String &p_entry_symbol) {
 	ERR_FAIL_COND_V_MSG(module, ERR_ALREADY_IN_USE, "Extension " + config_path + " is already loaded.");
 #ifdef _WIN32
@@ -680,6 +703,28 @@ Error NativeExtension::open_library(const String &p_library_path, const String &
 	if (!ok || !initialization.initialize) {
 		module = NULL;
 		FreeLibrary(h);
+		ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Extension " + config_path + " refused to load (its entry symbol failed).");
+	}
+	return OK;
+#elif defined(__EMSCRIPTEN__)
+	// The entry symbol is the linked function's, so it needs no looking up.
+	String name = path_get_file(p_library_path);
+	std::vector<StaticExtension> &list = _static_extensions();
+	const StaticExtension *found = NULL;
+	for (size_t i = 0; i < list.size() && !found; i++) {
+		if (name == list[i].name) {
+			found = &list[i];
+		}
+	}
+	ERR_FAIL_COND_V_MSG(!found, ERR_CANT_OPEN,
+			"Can't load extension " + config_path + ": '" + name + "' is not linked into this WebAssembly build (entry symbol '" +
+					p_entry_symbol + "').");
+	module = (void *)found->entry;
+	library_path = p_library_path;
+	memset(&initialization, 0, sizeof(initialization));
+	FZBool ok = found->entry(&NativeExtensionInterface::get_proc_address, (FZLibraryPtr)this, &initialization);
+	if (!ok || !initialization.initialize) {
+		module = NULL;
 		ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Extension " + config_path + " refused to load (its entry symbol failed).");
 	}
 	return OK;
@@ -741,7 +786,7 @@ void NativeExtension::close() {
 		}
 #ifdef _WIN32
 		FreeLibrary((HMODULE)module);
-#else
+#elif !defined(__EMSCRIPTEN__)
 		dlclose(module);
 #endif
 		module = NULL;
@@ -778,7 +823,9 @@ static std::vector<Ref<NativeExtension> > &_loaded() {
 }
 
 static int current_level = -1;
+#ifndef __EMSCRIPTEN__
 static int temp_counter = 0;
+#endif
 
 static Error _read_config(const String &p_text, const String &p_where, NativeExtensionConfig &r_config) {
 	String message;
@@ -836,6 +883,9 @@ Ref<NativeExtension> NativeExtensionManager::load_extension_from_io(const Ref<Io
 	if (_read_config(text, p_url, config) != OK) {
 		return Ref<NativeExtension>();
 	}
+#ifdef __EMSCRIPTEN__
+	return _open(p_url, config.library, config.entry_symbol, String());
+#else
 	// DLLs can only be loaded from disk: copy the library and its dependencies to a folder of
 	// their own, where the library finds them.
 	String base = _url_base_dir(p_url);
@@ -857,6 +907,7 @@ Ref<NativeExtension> NativeExtensionManager::load_extension_from_io(const Ref<Io
 		}
 	}
 	return _open(p_url, temp + path_get_file(_resolve_location(base, config.library)), config.entry_symbol, temp);
+#endif
 }
 
 void NativeExtensionManager::unload_extension(const Ref<NativeExtension> &p_extension) {

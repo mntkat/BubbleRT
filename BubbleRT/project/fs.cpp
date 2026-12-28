@@ -254,6 +254,10 @@ String fs_get_exe_dir() {
 		return ".";
 	}
 	return path_get_base_dir(String(realpath(path, real) ? real : path));
+#elif defined(__EMSCRIPTEN__)
+	// There is no executable file. Whoever starts the module says where it put the runtime's files.
+	String home = fs_get_env("BUBBLERT_HOME");
+	return home.empty() ? String("/bubblert") : home;
 #else
 	char buf[4096];
 	ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);

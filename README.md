@@ -1,8 +1,9 @@
 # BubbleRT
 
-A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows and on modern macOS.
+A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows, on modern macOS and in web browsers.
 On Windows it is built with Visual C++ 2008 (C++03) and only needs KERNEL32.dll (subsystem 5.00, so
-Windows 2000 and later). On macOS it runs natively, from macOS 11. It uses Lua 5.1. Optional native
+Windows 2000 and later). On macOS it runs natively, from macOS 11. In a browser it is
+WebAssembly (see [In a web page](#in-a-web-page)). It uses Lua 5.1. Optional native
 extensions provide SDL 1.2 video, input and audio, and a 2D/3D renderer over Direct3D 9 (Windows),
 Metal (macOS), OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1.
 
@@ -61,6 +62,17 @@ ARCHS="arm64 x86_64" ./build.sh
 ```
 
 `MACOSX_DEPLOYMENT_TARGET` is the oldest macOS to run on, 11.0 by default.
+
+### WebAssembly
+
+```powershell
+python build_web.py --emsdk C:\emsdk test
+```
+
+`build_web.py` needs [Emscripten](https://emscripten.org) (tested with 7.0.5), from `--emsdk`, `%EMSDK%` or the
+`PATH`, and runs on any system. It writes a web site with the samples to `build/web`. `test` also runs the tests
+that need no browser, `debug` makes a debug build, and `serve` shows the site at `http://localhost:8080`.
+See [In a web page](#in-a-web-page).
 
 The rest of this file has Windows commands and paths. On macOS, `.\build\BubbleRT.exe` is
 `./build/BubbleRT`, paths have `/`, and an environment variable written `%NAME%` is `$NAME`.
@@ -294,7 +306,10 @@ themselves.
 **Limits:**
 
 - An extension class must extend an engine class, not another extension class.
-- Only Windows and macOS are supported. A class name can only be registered once, so two extensions (or
+- On the web there are no libraries to load. An extension is linked into BubbleRT instead: its `.fzext` has
+  `web = "static/<name>"`, and `extensions/web/static_extensions.cpp` gives the entry symbol of that name to
+  `NativeExtensionManager::add_static_extension`. Packages that carry their own native code do not run there.
+- A class name can only be registered once, so two extensions (or
   two copies of one) cannot both register the same class.
 - An extension class's objects are made by name (`ClassDB::instantiate`, as scripts do). In
   C++, `memnew(RefCounted)` always makes a plain `RefCounted`.
@@ -438,21 +453,21 @@ Synth plays the scale followed by about two seconds of the chord.
 ## Renderer extension
 
 `extensions\renderer` registers the static class `Renderer`, plus `RendererTexture` and
-`RendererMesh`. The extension draws 2D and 3D graphics in a Win32 or Cocoa window it owns, through one of
-these backends:
+`RendererMesh`. The extension draws 2D and 3D graphics in a Win32 or Cocoa window it owns, or a
+web page's canvas, through one of these backends:
 
 | Backend | API | Notes |
 | --- | --- | --- |
 | `d3d9` | Direct3D 9, fixed function | Windows only. `d3d9.dll` is loaded when a window opens, so the extension still loads without DirectX 9. |
 | `metal` | Metal | macOS only. |
 | `gl20` | OpenGL 2.0, GLSL 1.10 | Uses vertex buffer objects. |
-| `gles2` | OpenGL ES 2.0, GLSL ES 1.00 | Uses ANGLE (`libEGL.dll` and `libGLESv2.dll` next to the extension's DLL or on the DLL search path), or else, on Windows, the driver's WGL ES2 profile. On macOS, ANGLE is `libEGL.dylib` and `libGLESv2.dylib`. Shares its renderer with `gl20`. |
+| `gles2` | OpenGL ES 2.0, GLSL ES 1.00 | Uses ANGLE (`libEGL.dll` and `libGLESv2.dll` next to the extension's DLL or on the DLL search path), or else, on Windows, the driver's WGL ES2 profile. On macOS, ANGLE is `libEGL.dylib` and `libGLESv2.dylib`. In a web page it is WebGL, and the only backend. Shares its renderer with `gl20`. |
 | `gl11` | OpenGL 1.1, fixed function | Every Windows has it, at worst as Microsoft's software renderer. macOS still has OpenGL 2.1, which Apple deprecated. |
 
 `open_window(width, height, title, backend = "auto", flags = 0)` takes a backend name or a
 comma-separated list to try in order. `"auto"` tries `d3d9,gl20,gl11` on
-Windows and `metal,gl20,gl11` on macOS, or the list in `%BUBBLERT_RENDERER%`. A backend that only
-the other system has is passed over. Flags are added together: `FLAG_HIDDEN` (1), `FLAG_VSYNC` (2) and
+Windows, `metal,gl20,gl11` on macOS and `gles2` in a web page, or the list in `%BUBBLERT_RENDERER%`. A backend that only
+another system has is passed over. Flags are added together: `FLAG_HIDDEN` (1), `FLAG_VSYNC` (2) and
 `FLAG_RESIZABLE` (4). `get_backend()`, `get_backends()` and `get_info()` (`vendor`, `renderer`,
 `version`, `max_texture_size`, `npot`) describe the device.
 
@@ -590,6 +605,42 @@ On Windows the plugin was tested in the 32-bit and 64-bit Pale Moon 35.1.1.
 of a plugin's processor type knows only Intel and PowerPC
 (`GetArchitecturesForBinary` has no case for `CPU_TYPE_ARM64`), so plugins are listed as `[INVALID]` in the
 profile's `pluginreg.dat`. The plugin was tested in a copy of that version with the check corrected.
+
+## In a web page
+
+The plugin above has to be installed. Without it, BubbleRT also runs in any browser with WebAssembly, as a program
+([how to build it](#webassembly)). `build/web` is all static files, for any web server: `index.html` runs an app
+that is picked, dropped or named in the address (`?app=samples/orbit.fzx&arg=--demo`), and `player.js` puts apps
+in pages of your own:
+
+```js
+import { play } from './player.js';
+const app = await play({ container: document.querySelector('#app'), app: 'orbit.fzx', args: [], onPrint: console.log });
+const exitCode = await app.ended; // or app.quit() to close it
+```
+
+The same `.fzx` files run as on other systems. Keep `runtime/` next to `player.js`; the server should send `.wasm`
+as `application/wasm`, and compress it.
+
+- **Three builds.** Scripts have loops that wait, and WebAssembly has to be paused for that. `player.js` picks the
+  best build that the browser can run; `build: 'basic'`, or `?build=basic` for `index.html`, forces one.
+  - `jspi` lets the browser pause it (JavaScript Promise Integration). It is the smallest and fastest.
+  - `asyncify` does that itself, for browsers that only have WebAssembly's exceptions.
+  - `basic` only uses the first version of WebAssembly and its sign extension, for
+    [Pale Moon](https://www.palemoon.org): the tests and all the samples were run in its 32-bit and 64-bit 35.1.1 for
+    Windows. An app has at most 512 MB of memory there, and 2 GB in the others.
+- **A script that never waits** (`pollEvent`, `present`, `delay` and `waitEvents` all do) freezes the page.
+- **Windows.** An app has one, a canvas, and `Renderer.isEmbedded()` is true. As in the plugin, `createWindow` fails,
+  a second `Window` does not open, dialogs included, and popups and tooltips are drawn inside the main one. A
+  resizable window fills its container, whatever size it asks for.
+- **Files.** `user://` is kept in the browser's storage (IndexedDB). Each app name has a folder there,
+  but apps on one site are not protected from each other. An app
+  has no network and does not see the user's files.
+- **Sound** starts at the user's first click or key press, as browsers require.
+- **Input.** The clipboard's text is only there once the user has pressed Ctrl+V. The browser keeps a few keys, such as
+  Ctrl+T, Ctrl+W and F5. There is no on-screen keyboard on phones, and no input methods for Chinese or Japanese.
+
+`extensions/web` has what the extensions share there: the canvas, its events and the clipboard.
 
 ## The core library (bubblert)
 
@@ -824,6 +875,11 @@ drivers to exercise the installed extension without opening a window or a sound 
 runs `tests/extensions/renderer.lua`, which draws on every backend in hidden windows and checks
 the pixels: edges, text, blending, texture orientation, transforms, depth, lighting and culling. Backends
 that cannot start on the machine are skipped, but at least one must run.
+
+`build_web.py test` runs the core and SDL tests as WebAssembly in the Node that comes with Emscripten. The others
+need a browser: after `python build_web.py serve`, open `http://localhost:8080/?app=tests/renderer.lua`, then
+`ui_windows.lua` and `sdl12.lua`, and each again with `&build=asyncify` and `&build=basic`. The Output pane has an `ok` line for each one that
+passed.
 
 ## Not done yet
 

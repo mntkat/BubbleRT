@@ -6,6 +6,10 @@
 #endif
 #include <windows.h>
 
+void os_sleep_msec(int p_msec) {
+	Sleep((DWORD)(p_msec > 0 ? p_msec : 0));
+}
+
 Mutex::Mutex() {
 	CRITICAL_SECTION *cs = new CRITICAL_SECTION;
 	InitializeCriticalSection(cs);
@@ -28,6 +32,19 @@ void Mutex::unlock() const {
 
 #else
 #include <pthread.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#else
+#include <unistd.h>
+#endif
+
+void os_sleep_msec(int p_msec) {
+#ifdef __EMSCRIPTEN__
+	emscripten_sleep(p_msec > 0 ? (unsigned)p_msec : 0);
+#else
+	usleep((useconds_t)(p_msec > 0 ? p_msec : 0) * 1000);
+#endif
+}
 
 Mutex::Mutex() {
 	pthread_mutexattr_t attr;
