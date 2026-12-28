@@ -1,0 +1,507 @@
+// What a 3D scene is made of, after libsunaba's base3d: cameras, meshes, a light and the background.
+// The Renderer extension draws it.
+namespace BubbleRT.Scene;
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+
+// A component that draws in 3D. Override draw() and call Renderer there.
+class Visual3D extends Behavior {
+	var visible : Bool = true;
+
+	// The object's transform is set, so (0, 0, 0) is where the object is.
+	func draw() : Void { }
+
+	// See-through things are drawn last, from back to front.
+	func isTransparent() : Bool { return false; }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["visible"] = visible;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void { visible = getProperty(data, "visible", visible); }
+
+	// The nearest transform, which may be of an object above.
+	func _place() : SpatialTransform {
+		if (transform != null) return transform;
+		return gameObject.getComponentInParent(SpatialTransform);
+	}
+}
+
+class Camera extends Behavior {
+	static get PROJECTION_PERSPECTIVE() : Int { return 0; }
+	static get PROJECTION_ORTHOGONAL() : Int { return 1; }
+
+	// From top to bottom, in degrees.
+	var fov : Float = 75.0;
+	var near : Float = 0.05;
+	var far : Float = 4000.0;
+	var projection : Int = 0;
+	// How much of the scene an orthogonal camera sees, from top to bottom.
+	var size : Float = 1.0;
+
+	private var wantsCurrent : Bool;
+
+	// Whether the scene is seen through it. Setting it takes the place of the camera that was.
+	get current() : Bool { return isActiveAndEnabled() ? scene.camera == this : wantsCurrent; }
+	set current(value : Bool) {
+		wantsCurrent = value;
+		if (!isActiveAndEnabled()) return;
+		if (value) scene._setCurrentCamera(this);
+		else if (scene.camera == this) scene._setCurrentCamera(null);
+	}
+
+	func makeCurrent() : Void { current = true; }
+
+	func _attach() : Void {
+		scene._addCamera(this);
+		if (wantsCurrent) scene._setCurrentCamera(this);
+	}
+	func _detach() : Void {
+		wantsCurrent = scene.camera == this;
+		scene._removeCamera(this);
+	}
+
+	// Where it is, without any scale.
+	func getCameraTransform() : Transform3D {
+		var place := gameObject.getComponentInParent(SpatialTransform);
+		if (place == null) return new Transform3D();
+		var g := place._global();
+		return new Transform3D(g.basis.orthonormalized(), g.origin.copy());
+	}
+
+	// Where the ray under a point of the window starts, and where it goes.
+	func projectRayOrigin(point : Vector2) : Vector3 {
+		var t := getCameraTransform();
+		if (projection != PROJECTION_ORTHOGONAL) return t.origin;
+		var at := onScreen(point);
+		return t.xform(new Vector3(at.x * size / 2, at.y * size / 2, -near));
+	}
+
+	func projectRayNormal(point : Vector2) : Vector3 {
+		var t := getCameraTransform();
+		if (projection == PROJECTION_ORTHOGONAL) return t.basis.z.negated();
+		var at := onScreen(point);
+		var slope := LuaMath.tan(Angle.toRadians(fov) / 2);
+		return t.basis.xform(new Vector3(at.x * slope, at.y * slope, -1)).normalized();
+	}
+
+	// The point of the window that shows a point of the scene.
+	func unprojectPosition(point : Vector3) : Vector2 {
+		var p := getCameraTransform().inverse().xform(point);
+		var half := projection == PROJECTION_ORTHOGONAL ? size / 2 : -p.z * LuaMath.tan(Angle.toRadians(fov) / 2);
+		var view := scene.viewportSize;
+		return new Vector2(view.x / 2 + p.x / half * view.y / 2, view.y / 2 - p.y / half * view.y / 2);
+	}
+
+	func isPositionBehind(point : Vector3) : Bool {
+		return getCameraTransform().inverse().xform(point).z > -near;
+	}
+
+	// From -1 to 1 up the window, and as far across as it is wide.
+	private func onScreen(point : Vector2) : Vector2 {
+		var view := scene.viewportSize;
+		return new Vector2((point.x * 2 - view.x) / view.y, (view.y - point.y * 2) / view.y);
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["current"] = current;
+		data["fov"] = fov;
+		data["near"] = near;
+		data["far"] = far;
+		data["projection"] = projection;
+		data["size"] = size;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		fov = getProperty(data, "fov", fov);
+		near = getProperty(data, "near", near);
+		far = getProperty(data, "far", far);
+		projection = getProperty(data, "projection", projection);
+		size = getProperty(data, "size", size);
+		if (getProperty(data, "current", false)) current = true;
+	}
+}
+
+// Shines along -Z on every mesh. The renderer has one light, so a scene uses its first.
+class DirectionalLight extends Behavior {
+	var lightColor : Color = new Color(1, 1, 1);
+	var lightEnergy : Float = 1.0;
+
+	func _attach() : Void { scene._lights.append(this); }
+	func _detach() : Void { scene._lights = Types.without(scene._lights, this); }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "lightColor", lightColor);
+		data["lightEnergy"] = lightEnergy;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		lightColor = getProperty(data, "lightColor", lightColor);
+		lightEnergy = getProperty(data, "lightEnergy", lightEnergy);
+	}
+}
+
+// The scene's background, and the light that comes from everywhere. A scene uses its first.
+class WorldEnvironment extends Behavior {
+	var backgroundColor : Color = new Color(0.3, 0.3, 0.3);
+	var ambientLightColor : Color = new Color(0.3, 0.3, 0.3);
+	var ambientLightEnergy : Float = 1.0;
+
+	func _attach() : Void { scene._environments.append(this); }
+	func _detach() : Void { scene._environments = Types.without(scene._environments, this); }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "backgroundColor", backgroundColor);
+		setProperty(data, "ambientLightColor", ambientLightColor);
+		data["ambientLightEnergy"] = ambientLightEnergy;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		backgroundColor = getProperty(data, "backgroundColor", backgroundColor);
+		ambientLightColor = getProperty(data, "ambientLightColor", ambientLightColor);
+		ambientLightEnergy = getProperty(data, "ambientLightEnergy", ambientLightEnergy);
+	}
+}
+
+// How a mesh looks. Meshes may share one.
+class StandardMaterial3D {
+	static get SHADING_MODE_UNSHADED() : Int { return 0; }
+	static get SHADING_MODE_PER_VERTEX() : Int { return 2; }
+	static get CULL_BACK() : Int { return 0; }
+	static get CULL_FRONT() : Int { return 1; }
+	static get CULL_DISABLED() : Int { return 2; }
+
+	// An alpha below 1 is see-through.
+	var albedoColor : Color = new Color(1, 1, 1);
+	// Scene files keep the path of a texture that ResourceLoader loaded.
+	var albedoTexture : Texture2D;
+	var shadingMode : Int = 2;
+	var cullMode : Int = 0;
+
+	constructor(?albedoColor : Color, ?albedoTexture : Texture2D) {
+		if (albedoColor != null) this.albedoColor = albedoColor;
+		this.albedoTexture = albedoTexture;
+	}
+
+	func getData() : Dictionary<String, Any> {
+		return {
+			"albedoColor" : DataUtils.varToDict(albedoColor),
+			"albedoTexture" : DataUtils.texturePath(albedoTexture),
+			"shadingMode" : shadingMode,
+			"cullMode" : cullMode
+		};
+	}
+
+	static func fromData(data : Dictionary<String, Any>) : StandardMaterial3D {
+		var m := new StandardMaterial3D();
+		if (data["albedoColor"] != null) m.albedoColor = DataUtils.dictToVar(data["albedoColor"]);
+		m.albedoTexture = DataUtils.loadTexture(data["albedoTexture"]);
+		if (data["shadingMode"] != null) m.shadingMode = data["shadingMode"];
+		if (data["cullMode"] != null) m.cullMode = data["cullMode"];
+		return m;
+	}
+}
+
+// A shape to draw: one made with Renderer.createMesh, say, and where it is on the object.
+class Mesh {
+	private var place : Transform3D;
+	private var handle : RendererMesh;
+	// For SceneRenderer.
+	var _matrix : ArrayList;
+
+	get offset() : Transform3D { return place == null ? null : place.copy(); }
+	set offset(value : Transform3D) {
+		place = value == null ? null : value.copy();
+		_matrix = place == null ? null : SceneRenderer.matrixOf(place);
+	}
+
+	constructor(?mesh : RendererMesh, ?offset : Transform3D) {
+		handle = mesh;
+		this.offset = offset;
+	}
+
+	// Override this to make the mesh when it is first drawn.
+	func build() : RendererMesh { return null; }
+
+	func getMesh() : RendererMesh {
+		if (handle == null) handle = build();
+		return handle;
+	}
+}
+
+// Draws a mesh: its own, or that of a BoxMesh, SphereMesh, PlaneMesh or QuadMesh beside it.
+class MeshDisplay extends Visual3D {
+	var mesh : Mesh;
+	var material : StandardMaterial3D = new StandardMaterial3D();
+
+	private var beside : PrimitiveMesh;
+	private var version : Int = -1;
+	// What was drawn last, which is mostly what is drawn next.
+	private var drawn : RendererMesh;
+	private var drawnRgb : Int;
+	private var drawnAlpha : Float;
+	private var drawnArgs : ArrayList;
+
+	func getMesh() : Mesh {
+		if (mesh != null) return mesh;
+		if (version != gameObject._version) {
+			version = gameObject._version;
+			beside = getComponent(PrimitiveMesh);
+		}
+		return beside == null ? null : beside.getMesh();
+	}
+
+	func isTransparent() : Bool { return material.albedoColor.a < 1; }
+
+	func draw() : Void {
+		var shape := getMesh();
+		if (shape == null) return;
+		var handle := shape.getMesh();
+		if (handle == null) return;
+		if (shape._matrix != null) SceneRenderer.multiply(shape._matrix);
+		var cull := material.cullMode;
+		// A mirrored mesh has its faces the other way round.
+		var place := _place();
+		if (cull != StandardMaterial3D.CULL_DISABLED && place != null && place._global().basis.determinant() < 0) cull = 1 - cull;
+		SceneRenderer.setState(material.shadingMode != StandardMaterial3D.SHADING_MODE_UNSHADED, cull);
+		var color := material.albedoColor;
+		var rgb := SceneRenderer.rgbOf(color);
+		var alpha := SceneRenderer.alphaOf(color);
+		if (material.albedoTexture != null) {
+			Renderer.drawMesh(handle, SceneRenderer.textureOf(material.albedoTexture), rgb, alpha);
+			return;
+		}
+		if (drawn != handle || drawnRgb != rgb || drawnAlpha != alpha) {
+			drawn = handle;
+			drawnRgb = rgb;
+			drawnAlpha = alpha;
+			drawnArgs = Convert.toArrayList([handle, false, rgb, alpha]);
+		}
+		if (!NativeObject.callStatic("Renderer", "draw_mesh", drawnArgs).asBool()) throw new Error("Cannot draw a mesh: " + Renderer.getError());
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["material"] = material.getData();
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		if (data["material"] != null) material = StandardMaterial3D.fromData(data["material"]);
+	}
+}
+
+// The shape of the MeshDisplay on the same object.
+class PrimitiveMesh extends Behavior {
+	private var made : Mesh;
+
+	func getMesh() : Mesh {
+		if (made == null) made = createMesh();
+		return made;
+	}
+
+	func createMesh() : Mesh { return null; }
+	// After a property that createMesh uses changes.
+	protected func changed() : Void { made = null; }
+
+	protected func scaledMesh(shape : Mesh, size : Vector3) : Mesh {
+		shape.offset = new Transform3D(new Basis().scaledLocal(size));
+		return shape;
+	}
+}
+
+// The shapes that PrimitiveMeshes stretch, so that all boxes share one mesh, for example.
+class UnitCube extends Mesh {
+	private static var shared : RendererMesh;
+
+	func build() : RendererMesh {
+		if (shared == null) shared = Renderer.meshCube(1.0);
+		return shared;
+	}
+}
+
+class UnitSphere extends Mesh {
+	private var segments : Int;
+	private var rings : Int;
+
+	constructor(segments : Int, rings : Int) {
+		super();
+		this.segments = segments;
+		this.rings = rings;
+	}
+
+	private static var shared : Dictionary<Int, RendererMesh> = {};
+
+	func build() : RendererMesh {
+		var key := segments * 256 + rings;
+		if (shared[key] == null) shared[key] = Renderer.meshSphere(1.0, segments, rings);
+		return shared[key];
+	}
+}
+
+class UnitPlane extends Mesh {
+	private var uvRepeat : Float;
+
+	constructor(uvRepeat : Float) {
+		super();
+		this.uvRepeat = uvRepeat;
+	}
+
+	func build() : RendererMesh { return Renderer.meshPlane(1.0, 1.0, uvRepeat); }
+}
+
+class BoxMesh extends PrimitiveMesh {
+	private var box : Vector3 = new Vector3(1, 1, 1);
+
+	get size() : Vector3 { return box.copy(); }
+	set size(value : Vector3) {
+		box = value.copy();
+		changed();
+	}
+
+	func createMesh() : Mesh { return scaledMesh(new UnitCube(), box); }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "size", box);
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void { size = getProperty(data, "size", box); }
+}
+
+class SphereMesh extends PrimitiveMesh {
+	private var r : Float = 0.5;
+	private var h : Float = 1.0;
+	private var segments : Int = 32;
+	private var ringCount : Int = 16;
+
+	get radius() : Float { return r; }
+	set radius(value : Float) {
+		r = value;
+		changed();
+	}
+
+	// Twice the radius for a round one.
+	get height() : Float { return h; }
+	set height(value : Float) {
+		h = value;
+		changed();
+	}
+
+	// 3 to 255.
+	get radialSegments() : Int { return segments; }
+	set radialSegments(value : Int) {
+		segments = value;
+		changed();
+	}
+
+	// 2 to 255.
+	get rings() : Int { return ringCount; }
+	set rings(value : Int) {
+		ringCount = value;
+		changed();
+	}
+
+	func createMesh() : Mesh { return scaledMesh(new UnitSphere(segments, ringCount), new Vector3(r, h / 2, r)); }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["radius"] = r;
+		data["height"] = h;
+		data["radialSegments"] = segments;
+		data["rings"] = ringCount;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		r = getProperty(data, "radius", r);
+		h = getProperty(data, "height", h);
+		segments = getProperty(data, "radialSegments", segments);
+		ringCount = getProperty(data, "rings", ringCount);
+		changed();
+	}
+}
+
+// Flat, and seen from one side only unless the material's cullMode is CULL_DISABLED.
+class PlaneMesh extends PrimitiveMesh {
+	// The side it is seen from: +X, +Y or +Z.
+	static get FACE_X() : Int { return 0; }
+	static get FACE_Y() : Int { return 1; }
+	static get FACE_Z() : Int { return 2; }
+
+	protected var sides : Vector2 = new Vector2(2, 2);
+	protected var facing : Int = 1;
+	private var center : Vector3 = new Vector3();
+	private var repeat : Float = 1.0;
+
+	get size() : Vector2 { return new Vector2(sides.x, sides.y); }
+	set size(value : Vector2) {
+		sides = new Vector2(value.x, value.y);
+		changed();
+	}
+
+	get orientation() : Int { return facing; }
+	set orientation(value : Int) {
+		facing = value;
+		changed();
+	}
+
+	get centerOffset() : Vector3 { return center.copy(); }
+	set centerOffset(value : Vector3) {
+		center = value.copy();
+		changed();
+	}
+
+	// How many times the texture repeats across it.
+	get uvRepeat() : Float { return repeat; }
+	set uvRepeat(value : Float) {
+		repeat = value;
+		changed();
+	}
+
+	func createMesh() : Mesh {
+		var shape := new UnitPlane(repeat);
+		var turn := new Basis();
+		if (facing == FACE_X) turn = Basis.fromEuler(new Vector3(0, Angle.PI / 2, 0)).multiply(Basis.fromEuler(new Vector3(Angle.PI / 2, 0, 0)));
+		else if (facing == FACE_Z) turn = Basis.fromEuler(new Vector3(Angle.PI / 2, 0, 0));
+		shape.offset = new Transform3D(turn.scaledLocal(new Vector3(sides.x, 1, sides.y)), center.copy());
+		return shape;
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "size", sides);
+		data["orientation"] = facing;
+		setProperty(data, "centerOffset", center);
+		data["uvRepeat"] = repeat;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		sides = getProperty(data, "size", sides);
+		facing = getProperty(data, "orientation", facing);
+		center = getProperty(data, "centerOffset", center);
+		repeat = getProperty(data, "uvRepeat", repeat);
+		changed();
+	}
+}
+
+// An upright plane, 1 by 1.
+class QuadMesh extends PlaneMesh {
+	func onInit() : Void {
+		sides = new Vector2(1, 1);
+		facing = FACE_Z;
+	}
+}

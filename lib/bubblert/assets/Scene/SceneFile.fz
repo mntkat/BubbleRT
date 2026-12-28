@@ -1,0 +1,319 @@
+// Scenes and prefabs as files, in libsunaba's format: .vscn and .vpfb are JSON, which a build packs
+// as MessagePack. Components are saved under libsunaba's names where it has them.
+namespace BubbleRT.Scene;
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.IO;
+using BubbleRT.UI;
+
+// Values in a form that JSON keeps: { "type" : a VariantType, "value" : ... }.
+class DataUtils {
+	// Numbers, strings and booleans are kept as they are.
+	static func isPlain(value : Any) : Bool {
+		return value == null || value is Float || value is String || value is Bool;
+	}
+
+	static func varToDict(value : Any) : Dictionary<String, Any> {
+		if (value == null) return { "type" : VariantType.Nil };
+		if (value is Bool) return typed(VariantType.Bool, value);
+		if (value is Int) return typed(VariantType.Int, value);
+		if (value is Float) return typed(VariantType.Float, value);
+		if (value is String) return typed(VariantType.String, value);
+		if (value is Vector3) return typed(VariantType.Vector3, [value.x, value.y, value.z]);
+		if (value is Basis) {
+			return typed(VariantType.Basis, [varToDict(value.x), varToDict(value.y), varToDict(value.z)]);
+		}
+		if (value is Transform3D) {
+			return typed(VariantType.Transform3d, [varToDict(value.basis), varToDict(value.origin)]);
+		}
+		if (value is Transform2D) {
+			return typed(VariantType.Transform2d, [varToDict(new Vector2(value.ox, value.oy)),
+				varToDict(new Vector2(value.xx, value.xy)), varToDict(new Vector2(value.yx, value.yy))]);
+		}
+		if (value is Array) {
+			var items : Array<Any> = [];
+			foreach (var item : Any in value) items.append(varToDict(item));
+			return typed(VariantType.Array, items);
+		}
+		if (value is Dictionary) {
+			var from : Dictionary<Any, Any> = value;
+			var entries : Dictionary<Any, Any> = {};
+			foreach (var key : Any in from) entries[key] = varToDict(from[key]);
+			return typed(VariantType.Dictionary, entries);
+		}
+		var kind := Host.nativeKind(value);
+		if (kind == "Vector2") return typed(VariantType.Vector2, [value.x, value.y]);
+		if (kind == "Vector2i") return typed(VariantType.Vector2i, [value.x, value.y]);
+		if (kind == "Color") {
+			var color : Color = value;
+			return typed(VariantType.Color, color.toHtml());
+		}
+		if (kind == "Rect2" || kind == "Rect2i") {
+			return typed(kind == "Rect2" ? VariantType.Rect2 : VariantType.Rect2i,
+				[varToDict(value.end), varToDict(value.position), varToDict(value.size)]);
+		}
+		throw new Error("Scene files cannot keep " + value);
+	}
+
+	// Anything that varToDict did not make is given back as it is.
+	static func dictToVar(data : Any) : Any {
+		if (!(data is Dictionary) || !(data["type"] is Int)) return data;
+		var type : Int = data["type"];
+		var v : Any = data["value"];
+		if (v == null) return null;
+		if (type == VariantType.Vector2) return new Vector2(v[0], v[1]);
+		if (type == VariantType.Vector2i) return new Vector2i(v[0], v[1]);
+		if (type == VariantType.Vector3) return new Vector3(v[0], v[1], v[2]);
+		if (type == VariantType.Rect2) return new Rect2(dictToVar(v[1]), dictToVar(v[2]));
+		if (type == VariantType.Rect2i) return new Rect2i(dictToVar(v[1]), dictToVar(v[2]));
+		if (type == VariantType.Color) return Color.html(v);
+		if (type == VariantType.Basis) return new Basis(dictToVar(v[0]), dictToVar(v[1]), dictToVar(v[2]));
+		if (type == VariantType.Transform3d) return new Transform3D(dictToVar(v[0]), dictToVar(v[1]));
+		if (type == VariantType.Transform2d) {
+			var o : Vector2 = dictToVar(v[0]);
+			var x : Vector2 = dictToVar(v[1]);
+			var y : Vector2 = dictToVar(v[2]);
+			return new Transform2D(x.x, x.y, y.x, y.y, o.x, o.y);
+		}
+		if (type == VariantType.Array) {
+			var items : Array<Any> = [];
+			foreach (var item : Any in v) items.append(dictToVar(item));
+			return items;
+		}
+		if (type == VariantType.Dictionary) {
+			var from : Dictionary<Any, Any> = v;
+			var entries : Dictionary<Any, Any> = {};
+			foreach (var key : Any in from) entries[key] = dictToVar(from[key]);
+			return entries;
+		}
+		if (isPlain(v)) return v;
+		return null; // One of the engine resources in libsunaba's files.
+	}
+
+	static func texturePath(texture : Texture2D) : String { return texture == null ? "" : texture.resourcePath; }
+
+	static func loadTexture(path : Any) : Texture2D {
+		if (!(path is String) || path == "") return null;
+		var loaded : Any = ResourceLoader.load(path);
+		return loaded;
+	}
+
+	private static func typed(type : Int, value : Any) : Dictionary<String, Any> {
+		return { "type" : type, "value" : value };
+	}
+}
+
+// The names of components in scene files. One of your own is known by its class's full name;
+// register another name to be able to rename the class.
+class ComponentTypes {
+	private static var byName : Dictionary<String, Any>;
+	private static var names : Dictionary<Any, String>;
+
+	static func register(name : String, type : Any) : Void {
+		prepare();
+		byName[name] = type;
+		names[type] = name;
+	}
+
+	static func nameOf(type : Any) : String {
+		prepare();
+		return names[type] != null ? names[type] : Types.nameOf(type);
+	}
+
+	// The class, or null.
+	static func find(name : String) : Any {
+		prepare();
+		if (name == "sunaba.spatial.SpatialTransform") name = "sunaba.base3d.Entity3D";
+		name = name.replace("sunaba.spatial.", "sunaba.base3d.");
+		return byName[name] != null ? byName[name] : Types.findBehavior(name);
+	}
+
+	private static func prepare() : Void {
+		if (byName != null) return;
+		byName = {};
+		names = {};
+		register("sunaba.base3d.Entity3D", SpatialTransform);
+		register("sunaba.base3d.Camera", Camera);
+		register("sunaba.base3d.lighting.DirectionalLight", DirectionalLight);
+		register("sunaba.base3d.mesh.MeshDisplay", MeshDisplay);
+		register("sunaba.base3d.mesh.BoxMesh", BoxMesh);
+		register("sunaba.base3d.mesh.SphereMesh", SphereMesh);
+		register("sunaba.base3d.mesh.PlaneMesh", PlaneMesh);
+		register("sunaba.base3d.mesh.QuadMesh", QuadMesh);
+		register("sunaba.environment.WorldEnvironment", WorldEnvironment);
+		register("sunaba.base2d.Entity2D", CanvasTransform);
+		register("sunaba.base2d.Camera2D", Camera2D);
+		register("sunaba.base2d.Sprite2D", Sprite2D);
+		register("sunaba.ui.UiDocument", UiDocument);
+		register("sunaba.audio.AudioSource", AudioSource);
+	}
+}
+
+// Game objects to and from the data of a file.
+class ObjectData {
+	// A prefab is saved as its path and its own components, unless `whole`.
+	static func fromObject(object : GameObject, whole : Bool = false) : Dictionary<String, Any> {
+		var link := object.isPrefab() && !whole;
+		var components : Array<Any> = [];
+		foreach (var c in object.getComponents()) {
+			var saved : Dictionary<String, Any> = { "type" : ComponentTypes.nameOf(Types.classOf(c)), "data" : c.getData() };
+			if (!c.enabled) saved["enabled"] = false;
+			components.append(saved);
+		}
+		var data : Dictionary<String, Any> = {
+			"path" : link ? object.prefabPath : "",
+			"classType" : link ? "sunaba.PrefabPath" : "sunaba.EntityData",
+			"name" : object.name,
+			"components" : components
+		};
+		if (!object.active) data["active"] = false;
+		if (!link) data["children"] = fromObjects(object.getChildren());
+		return data;
+	}
+
+	static func fromObjects(objects : Array<GameObject>) : Array<Any> {
+		var out : Array<Any> = [];
+		foreach (var o in objects) {
+			if (!o.hidden) out.append(fromObject(o));
+		}
+		return out;
+	}
+
+	// `inside` has the paths of the prefabs being made, to stop at one that contains itself.
+	static func toObject(data : Dictionary<String, Any>, io : IoInterface, ?inside : Array<String>) : GameObject {
+		var path : String = data["path"] == null ? "" : data["path"];
+		var object : GameObject = null;
+		if (path != "") {
+			if (inside != null && inside.contains(path)) throw new Error("The prefab " + path + " contains itself");
+			var prefab := new Prefab(path, io);
+			object = prefab.instance(inside);
+		} else {
+			object = new GameObject();
+		}
+		if (data["name"] != null) object.name = data["name"];
+		if (data["active"] != null) object.active = data["active"];
+		var there := object.getComponents();
+		foreach (var saved : Any in list(data["components"])) {
+			var name : String = saved["type"];
+			var type : Any = ComponentTypes.find(name);
+			if (type == null) {
+				print("Scene: '" + object.name + "' has a component that is not here: " + name);
+				continue;
+			}
+			// A prefab has its components already, and the scene has changes to them.
+			var component : Behavior = null;
+			foreach (var c in there) {
+				if (Types.classOf(c) == type) {
+					component = c;
+					there = Types.without(there, c);
+					break;
+				}
+			}
+			if (component == null) component = object.addComponent(type);
+			try {
+				if (saved["data"] != null) component.setData(saved["data"]);
+			} catch (e) {
+				throw new Error("Cannot load " + name + " of '" + object.name + "': " + e);
+			}
+			if (saved["enabled"] != null) component.enabled = saved["enabled"];
+		}
+		foreach (var child : Any in list(data["children"])) object.addChild(toObject(child, io, inside));
+		return object;
+	}
+
+	// JSON's empty lists may come back as empty dictionaries.
+	static func list(value : Any) : Array<Any> {
+		if (value is Array) return value;
+		return [];
+	}
+
+	static func load(path : String, io : IoInterface) : Dictionary<String, Any> {
+		var data : Any = io.loadData(path);
+		if (!(data is Dictionary)) throw new Error("Cannot read " + path);
+		return data;
+	}
+}
+
+// A game object kept in a .vpfb file, to make any number of:
+//
+//   var enemy := new Prefab("app://Enemy.vpfb").instance();
+class Prefab {
+	var path : String;
+	var io : IoInterface;
+	private var data : Dictionary<String, Any>;
+
+	// Loads the file, if given one.
+	constructor(path : String = "", ?io : IoInterface) {
+		this.path = path;
+		this.io = io == null ? App.io : io;
+		if (path != "") data = ObjectData.load(path, this.io);
+	}
+
+	// Makes a prefab of an object, which becomes the first one of it. Call save() to write the file.
+	static func create(object : GameObject, path : String) : Prefab {
+		object.prefabPath = path;
+		var prefab := new Prefab();
+		prefab.path = path;
+		prefab.data = ObjectData.fromObject(object, true);
+		return prefab;
+	}
+
+	func save() : Void { io.saveData(path, data); }
+
+	func instance(?inside : Array<String>) : GameObject {
+		if (data == null) throw new Error("The prefab is empty");
+		var paths : Array<String> = [path];
+		if (inside != null) {
+			foreach (var p in inside) paths.append(p);
+		}
+		var own : Dictionary<String, Any> = {};
+		foreach (var key : String in data) own[key] = data[key];
+		own["path"] = "";
+		var object := ObjectData.toObject(own, io, paths);
+		object.prefabPath = path;
+		return object;
+	}
+}
+
+// A scene kept in a .vscn file:
+//
+//   tree.root.addChild(new SceneFile("app://Level.vscn").instance());
+class SceneFile {
+	var path : String;
+	var io : IoInterface;
+	private var data : Dictionary<String, Any>;
+
+	// Loads the file, if given one.
+	constructor(path : String = "", ?io : IoInterface) {
+		this.path = path;
+		this.io = io == null ? App.io : io;
+		if (path != "") data = ObjectData.load(path, this.io);
+	}
+
+	static func create(scene : SceneRoot) : SceneFile {
+		var file := new SceneFile();
+		file.data = {
+			"path" : "",
+			"classType" : "sunaba.SceneFile",
+			"sceneType" : 0,
+			"entities" : ObjectData.fromObjects(scene.getGameObjects())
+		};
+		return file;
+	}
+
+	func save(path : String) : Void {
+		this.path = path;
+		io.saveData(path, data);
+	}
+
+	func instance() : SceneRoot {
+		if (data == null) throw new Error("The scene file is empty");
+		var objects : Array<GameObject> = [];
+		foreach (var saved : Any in ObjectData.list(data["entities"])) objects.append(ObjectData.toObject(saved, io));
+		var scene := new SceneRoot();
+		scene.io = io;
+		foreach (var o in objects) scene.addGameObject(o);
+		return scene;
+	}
+}

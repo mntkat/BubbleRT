@@ -73,6 +73,7 @@ void Texture2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_height"), &Texture2D::get_height);
 	ClassDB::bind_method(D_METHOD("get_size"), &Texture2D::get_size);
 	ClassDB::bind_method(D_METHOD("load_png", "bytes"), &Texture2D::_load_png_bind);
+	ClassDB::bind_method(D_METHOD("get_renderer_texture"), &Texture2D::get_handle);
 	ClassDB::bind_static_method("Texture2D", D_METHOD("create_from_rgba", "width", "height", "rgba"),
 			&Texture2D::_create_from_rgba);
 }

@@ -1,0 +1,69 @@
+{
+	"path": "app://Garden.vscn",
+	"classType": "sunaba.SceneFile",
+	"sceneType": 0,
+	"entities": [
+		{
+			"path": "", "classType": "sunaba.EntityData", "name": "Sky",
+			"components": [
+				{ "type": "sunaba.environment.WorldEnvironment", "data": {
+					"backgroundColor": { "type": 20, "value": "8cc4e8ff" },
+					"ambientLightColor": { "type": 20, "value": "606878ff" } } }
+			],
+			"children": []
+		},
+		{
+			"path": "", "classType": "sunaba.EntityData", "name": "Sun",
+			"components": [
+				{ "type": "sunaba.base3d.Entity3D", "data": { "rotation": { "type": 9, "value": [-0.95, 0.6, 0] } } },
+				{ "type": "sunaba.base3d.lighting.DirectionalLight", "data": { "lightColor": { "type": 20, "value": "fff4d8ff" }, "lightEnergy": 0.9 } }
+			],
+			"children": []
+		},
+		{
+			"path": "", "classType": "sunaba.EntityData", "name": "Ground",
+			"components": [
+				{ "type": "sunaba.base3d.Entity3D", "data": { "position": { "type": 9, "value": [0, -0.25, 0] } } },
+				{ "type": "sunaba.base3d.mesh.BoxMesh", "data": { "size": { "type": 9, "value": [16, 0.5, 16] } } },
+				{ "type": "sunaba.base3d.mesh.MeshDisplay", "data": { "material": { "albedoColor": { "type": 20, "value": "58a050ff" } } } }
+			],
+			"children": []
+		},
+		{
+			"path": "", "classType": "sunaba.EntityData", "name": "Player",
+			"components": [
+				{ "type": "sunaba.base3d.Entity3D", "data": { "position": { "type": 9, "value": [0, 0.5, 0] } } },
+				{ "type": "Garden.Player", "data": { "speed": 6 } }
+			],
+			"children": [
+				{
+					"path": "", "classType": "sunaba.EntityData", "name": "Body",
+					"components": [
+						{ "type": "sunaba.base3d.Entity3D", "data": {} },
+						{ "type": "sunaba.base3d.mesh.BoxMesh", "data": { "size": { "type": 9, "value": [0.9, 0.9, 0.9] } } },
+						{ "type": "sunaba.base3d.mesh.MeshDisplay", "data": { "material": { "albedoColor": { "type": 20, "value": "e05848ff" } } } }
+					],
+					"children": []
+				}
+			]
+		},
+		{
+			"path": "", "classType": "sunaba.EntityData", "name": "Camera",
+			"components": [
+				{ "type": "sunaba.base3d.Entity3D", "data": { "position": { "type": 9, "value": [0, 8, 9] } } },
+				{ "type": "sunaba.base3d.Camera", "data": { "fov": 55, "near": 0.1, "far": 100 } },
+				{ "type": "Garden.Follow", "data": { "target": "Player" } }
+			],
+			"children": []
+		},
+		{
+			"path": "", "classType": "sunaba.EntityData", "name": "Game",
+			"components": [
+				{ "type": "sunaba.ui.UiDocument", "data": { "path": "app://Hud.bxml" } },
+				{ "type": "sunaba.audio.AudioSource", "data": { "path": "app://coin.wav", "volumeLinear": 0.5 } },
+				{ "type": "Garden.Game", "data": { "coins": 12 } }
+			],
+			"children": []
+		}
+	]
+}

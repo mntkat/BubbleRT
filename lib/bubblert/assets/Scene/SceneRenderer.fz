@@ -1,0 +1,135 @@
+// Draws a SceneRoot with the Renderer extension: the 3D objects, then the 2D ones over them.
+namespace BubbleRT.Scene;
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+
+class SceneRenderer {
+	// What setState did last. Lighting is -1 when something else may have changed it.
+	private static var lighting : Int = -1;
+	private static var culling : Int = -1;
+
+	static func draw(scene : SceneRoot) : Void {
+		var environment := scene._environments.length > 0 ? scene._environments[0] : null;
+		Renderer.begin2d();
+		Renderer.clear(environment == null ? 0x4d4d4d : rgbOf(environment.backgroundColor));
+		var visuals : Array<Visual3D> = [];
+		var visuals2D : Array<Visual2D> = [];
+		scene._collectVisuals(visuals, visuals2D);
+		var camera := scene.camera;
+		if (camera != null && visuals.length > 0) draw3D(scene, camera, environment, visuals);
+		if (visuals2D.length > 0) draw2D(scene, visuals2D);
+	}
+
+	private static func draw3D(scene : SceneRoot, camera : Camera, environment : WorldEnvironment, visuals : Array<Visual3D>) : Void {
+		if (camera.projection == Camera.PROJECTION_ORTHOGONAL) Renderer.begin3dOrtho(camera.size, camera.near, camera.far);
+		else Renderer.begin3d(camera.fov, camera.near, camera.far);
+		var view := camera.getCameraTransform();
+		var eye := view.origin;
+		var ahead := view.basis.z.negated();
+		var target := eye.add(ahead);
+		var up := view.basis.y;
+		Renderer.lookAt(eye.x, eye.y, eye.z, target.x, target.y, target.z, up.x, up.y, up.z);
+
+		if (scene._lights.length > 0) {
+			var light := scene._lights[0];
+			var place := light.gameObject.getComponentInParent(SpatialTransform);
+			var along := place == null ? Vector3.forward() : place.forward;
+			if (along.lengthSquared() == 0) along = Vector3.forward();
+			Renderer.setLight(along.x, along.y, along.z, rgbOf(light.lightColor, light.lightEnergy));
+		} else {
+			Renderer.setLight(0, -1, 0, 0);
+		}
+		if (environment == null) Renderer.setAmbient(0x4d4d4d);
+		else Renderer.setAmbient(rgbOf(environment.ambientLightColor, environment.ambientLightEnergy));
+
+		var solid : Array<Visual3D> = [];
+		var clear : Array<Visual3D> = [];
+		foreach (var v in visuals) {
+			if (!v.visible) continue;
+			var place := v._place();
+			if (place != null && !place.isVisibleInTree()) continue;
+			if (v.isTransparent()) clear.append(v);
+			else solid.append(v);
+		}
+		lighting = -1;
+		foreach (var v in solid) drawOne(v);
+		if (clear.length > 0) {
+			clear = Types.sorted(clear, (v : Visual3D) => {
+				var place := v._place();
+				return place == null ? eye.dot(ahead) : eye.subtract(place._global().origin).dot(ahead);
+			});
+			foreach (var v in clear) {
+				Renderer.setDepthTest(true, false);
+				drawOne(v);
+			}
+		}
+		Renderer.setLighting(true);
+	}
+
+	private static func drawOne(v : Visual3D) : Void {
+		Renderer.pushTransform();
+		var place := v._place();
+		if (place != null) multiply(place._matrix());
+		v.draw();
+		Renderer.popTransform();
+		if (Types.classOf(v) != MeshDisplay) lighting = -1;
+	}
+
+	// Arguments take longer to convert than to use, so those of meshes and transforms are kept.
+	static func matrixOf(t : Transform3D) : ArrayList {
+		var b := t.basis;
+		return Convert.toArrayList([b.x.x, b.x.y, b.x.z, b.y.x, b.y.y, b.y.z, b.z.x, b.z.y, b.z.z, t.origin.x, t.origin.y, t.origin.z]);
+	}
+
+	static func multiply(matrix : ArrayList) : Void { NativeObject.callStatic("Renderer", "multiply_transform", matrix); }
+
+	// `cull` is a cullMode of StandardMaterial3D.
+	static func setState(lit : Bool, cull : Int) : Void {
+		var light := lit ? 1 : 0;
+		if (lighting == light && culling == cull) return;
+		lighting = light;
+		culling = cull;
+		Renderer.setLighting(lit);
+		Renderer.setCullMode(cull == StandardMaterial3D.CULL_BACK ? Renderer.CULL_BACK
+			: cull == StandardMaterial3D.CULL_FRONT ? Renderer.CULL_FRONT : Renderer.CULL_NONE);
+	}
+
+	private static func draw2D(scene : SceneRoot, visuals : Array<Visual2D>) : Void {
+		Renderer.begin2d();
+		var camera := scene.camera2D;
+		if (camera != null) Renderer.multiplyTransform(in3D(camera.getCanvasTransform()));
+		foreach (var v in Types.sorted(visuals, (v : Visual2D) => v.zIndex)) {
+			if (!v.visible) continue;
+			var place := v._place();
+			if (place != null && !place.isVisibleInTree()) continue;
+			Renderer.pushTransform();
+			if (place != null) Renderer.multiplyTransform(in3D(place._global()));
+			v.draw();
+			Renderer.popTransform();
+		}
+	}
+
+	private static func in3D(t : Transform2D) : Transform3D {
+		return new Transform3D(new Basis(new Vector3(t.xx, t.xy, 0), new Vector3(t.yx, t.yy, 0)), new Vector3(t.ox, t.oy, 0));
+	}
+
+	// A color as Renderer takes it, without its alpha.
+	static func rgbOf(color : Color, energy : Float = 1.0) : Int {
+		return part(color.r * energy) * 65536 + part(color.g * energy) * 256 + part(color.b * energy);
+	}
+
+	private static func part(value : Float) : Int {
+		return LuaMath.floor(LuaMath.max(0, LuaMath.min(1, value)) * 255 + 0.5);
+	}
+
+	static func alphaOf(color : Color) : Float { return LuaMath.max(0, LuaMath.min(1, color.a)); }
+
+	// The Renderer's texture for a Texture2D, or null.
+	static func textureOf(texture : Texture2D) : RendererTexture {
+		if (texture == null) return null;
+		var handle := texture.callv("get_renderer_texture", new ArrayList());
+		return handle.isNull() ? null : new RendererTexture(handle.asReference());
+	}
+}

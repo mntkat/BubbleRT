@@ -3,6 +3,7 @@
 #import "./Core/Native.fz"
 #import "./Core/Types.fz"
 #import "./Core/Object.fz"
+#import "./Core/Math3D.fz"
 #import "./IO/IoInterface.fz"
 #import "./App.fz"
 #import "./SDL12.fz"

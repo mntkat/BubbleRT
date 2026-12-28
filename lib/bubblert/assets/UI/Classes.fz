@@ -98,6 +98,7 @@ class Texture2D extends Resource {
 	func getHeight() : Int { return call("get_height"); }
 	func getSize() : Vector2 { return call("get_size"); }
 	func loadPng(bytes : String) : Bool { return call("load_png", [bytes]); }
+	func getRendererTexture() : BaseObject { return UI.wrap(call("get_renderer_texture")); }
 	static func createFromRgba(width : Int, height : Int, rgba : String) : Any { return UI.wrap(UI.callStatic("Texture2D", "create_from_rgba", [width, height, rgba])); }
 }
 

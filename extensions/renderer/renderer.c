@@ -1274,6 +1274,24 @@ METHOD(begin_3d) {
 	set_bool(result, 1);
 }
 
+/* begin_3d_ortho(height, near = 0.1, far = 1000): the same without perspective. `height` is how much
+ * of the scene the window shows from top to bottom. */
+METHOD(begin_3d_ortho) {
+	FZFloat h = as_float(args[0]), n = as_float(args[1]), f = as_float(args[2]);
+	float half_w, half_h = (float)h / 2;
+	if (!need_device(result)) return;
+	if (!(h > 0) || !(f > n)) {
+		fail(result, "begin_3d_ortho needs a positive height and near < far");
+		return;
+	}
+	half_w = half_h * (float)width / (float)height;
+	mode_3d = 1;
+	m_ortho(projection, -half_w, half_w, -half_h, half_h, (float)n, (float)f);
+	depth_test = depth_write = 1;
+	reset_transform();
+	set_bool(result, 1);
+}
+
 /* look_at(eye_x, eye_y, eye_z, target_x, target_y, target_z, up_x = 0, up_y = 1, up_z = 0) */
 METHOD(look_at) {
 	float eye[3], target[3], up[3];
@@ -1371,6 +1389,16 @@ METHOD(rotate) {
 
 METHOD(scale) {
 	m_scale(stack[top], (float)as_float(args[0]), (float)as_float(args[1]), (float)as_float(args[2]));
+}
+
+/* multiply_transform(xx, xy, xz, yx, yy, yz, zx, zy, zz, x, y, z): where the X, Y and Z axes go, and
+ * the origin. */
+METHOD(multiply_transform) {
+	float t[16];
+	int i;
+	m_identity(t);
+	for (i = 0; i < 12; ++i) t[i / 3 * 4 + i % 3] = (float)as_float(args[i]);
+	m_multiply(stack[top], stack[top], t);
 }
 
 /* ------------------------------------------------------------------ drawing */
@@ -2492,6 +2520,7 @@ static void initialize(void *library, FZInitializationLevel level_) {
 		{"get_error", get_error, 's', "", NULL},
 		{"begin_2d", begin_2d, 'b', "", NULL},
 		{"begin_3d", begin_3d, 'b', "fff", "60.0 0.1 1000.0"},
+		{"begin_3d_ortho", begin_3d_ortho, 'b', "fff", "0.1 1000.0"},
 		{"look_at", look_at, 'b', "fffffffff", "0.0 1.0 0.0"},
 		{"set_light", set_light, 'b', "fffi", "16777215"},
 		{"set_ambient", set_ambient, 'b', "i", NULL},
@@ -2505,6 +2534,7 @@ static void initialize(void *library, FZInitializationLevel level_) {
 		{"translate", translate, 'n', "fff", "0.0"},
 		{"rotate", rotate, 'n', "ffff", "0.0 0.0 1.0"},
 		{"scale", scale, 'n', "fff", "1.0"},
+		{"multiply_transform", multiply_transform, 'n', "ffffffffffff", NULL},
 		{"clear", clear, 'b', "i", "0"},
 		{"clear_depth", clear_depth, 'b', "", NULL},
 		{"fill_rect", fill_rect, 'b', "ffffif", "1.0"},

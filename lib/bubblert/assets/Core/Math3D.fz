@@ -1,0 +1,295 @@
+// Vectors and transforms for scenes, with Godot's conventions: Y is up and -Z is forward in 3D,
+// Y is down in 2D, angles are in radians, and Euler angles are applied in the order YXZ.
+//
+// These are fizzle classes, not engine values: the engine has no Vector3 Variant.
+namespace BubbleRT.Core;
+
+// The functions of Lua's math library that scenes need.
+@require("math")
+public foreign class LuaMath {
+	public static func sin(x : Float) : Float;
+	public static func cos(x : Float) : Float;
+	public static func tan(x : Float) : Float;
+	public static func asin(x : Float) : Float;
+	public static func acos(x : Float) : Float;
+	public static func atan2(y : Float, x : Float) : Float;
+	public static func sqrt(x : Float) : Float;
+	public static func abs(x : Float) : Float;
+	public static func min(a : Float, b : Float) : Float;
+	public static func max(a : Float, b : Float) : Float;
+	public static func floor(x : Float) : Int;
+}
+
+class Angle {
+	static const PI : Float = 3.14159265358979;
+
+	static func toRadians(degrees : Float) : Float { return degrees * 0.0174532925199433; }
+	static func toDegrees(radians : Float) : Float { return radians * 57.2957795130823; }
+}
+
+class Vector3 {
+	var x : Float;
+	var y : Float;
+	var z : Float;
+
+	constructor(x : Float = 0.0, y : Float = 0.0, z : Float = 0.0) {
+		this.x = x;
+		this.y = y;
+		this.z = z;
+	}
+
+	static func zero() : Vector3 { return new Vector3(0, 0, 0); }
+	static func one() : Vector3 { return new Vector3(1, 1, 1); }
+	static func up() : Vector3 { return new Vector3(0, 1, 0); }
+	static func right() : Vector3 { return new Vector3(1, 0, 0); }
+	static func forward() : Vector3 { return new Vector3(0, 0, -1); }
+
+	func copy() : Vector3 { return new Vector3(x, y, z); }
+	func add(o : Vector3) : Vector3 { return new Vector3(x + o.x, y + o.y, z + o.z); }
+	func subtract(o : Vector3) : Vector3 { return new Vector3(x - o.x, y - o.y, z - o.z); }
+	func multiply(o : Vector3) : Vector3 { return new Vector3(x * o.x, y * o.y, z * o.z); }
+	func scaled(by : Float) : Vector3 { return new Vector3(x * by, y * by, z * by); }
+	func negated() : Vector3 { return new Vector3(-x, -y, -z); }
+	func dot(o : Vector3) : Float { return x * o.x + y * o.y + z * o.z; }
+
+	func cross(o : Vector3) : Vector3 {
+		return new Vector3(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x);
+	}
+
+	func lengthSquared() : Float { return x * x + y * y + z * z; }
+	func length() : Float { return LuaMath.sqrt(x * x + y * y + z * z); }
+
+	// Zero stays zero.
+	func normalized() : Vector3 {
+		var l := length();
+		return l == 0 ? new Vector3() : new Vector3(x / l, y / l, z / l);
+	}
+
+	func distanceTo(o : Vector3) : Float { return subtract(o).length(); }
+	func directionTo(o : Vector3) : Vector3 { return o.subtract(this).normalized(); }
+
+	func lerp(to : Vector3, weight : Float) : Vector3 {
+		return new Vector3(x + (to.x - x) * weight, y + (to.y - y) * weight, z + (to.z - z) * weight);
+	}
+
+	func moveToward(to : Vector3, delta : Float) : Vector3 {
+		var way := to.subtract(this);
+		var l := way.length();
+		return l <= delta || l == 0 ? to.copy() : add(way.scaled(delta / l));
+	}
+
+	func isEqualApprox(o : Vector3) : Bool {
+		return LuaMath.abs(x - o.x) < 0.0001 && LuaMath.abs(y - o.y) < 0.0001 && LuaMath.abs(z - o.z) < 0.0001;
+	}
+
+	func eq(o : Vector3) : Bool { return o != null && x == o.x && y == o.y && z == o.z; }
+	func toString() : String { return "(" + x + ", " + y + ", " + z + ")"; }
+}
+
+// A rotation and scale: the X, Y and Z axes after it.
+class Basis {
+	var x : Vector3;
+	var y : Vector3;
+	var z : Vector3;
+
+	// The identity without arguments.
+	constructor(?x : Vector3, ?y : Vector3, ?z : Vector3) {
+		this.x = x == null ? new Vector3(1, 0, 0) : x;
+		this.y = y == null ? new Vector3(0, 1, 0) : y;
+		this.z = z == null ? new Vector3(0, 0, 1) : z;
+	}
+
+	static func fromEuler(euler : Vector3) : Basis {
+		var cx := LuaMath.cos(euler.x);
+		var sx := LuaMath.sin(euler.x);
+		var cy := LuaMath.cos(euler.y);
+		var sy := LuaMath.sin(euler.y);
+		var cz := LuaMath.cos(euler.z);
+		var sz := LuaMath.sin(euler.z);
+		return new Basis(
+			new Vector3(cy * cz + sy * sx * sz, cx * sz, cy * sx * sz - sy * cz),
+			new Vector3(sy * sx * cz - cy * sz, cx * cz, sy * sz + cy * sx * cz),
+			new Vector3(sy * cx, -sx, cy * cx));
+	}
+
+	// A rotation about an axis.
+	static func fromAxisAngle(axis : Vector3, angle : Float) : Basis {
+		var a := axis.normalized();
+		var c := LuaMath.cos(angle);
+		var s := LuaMath.sin(angle);
+		var k := 1 - c;
+		return new Basis(
+			new Vector3(a.x * a.x * k + c, a.x * a.y * k + a.z * s, a.x * a.z * k - a.y * s),
+			new Vector3(a.x * a.y * k - a.z * s, a.y * a.y * k + c, a.y * a.z * k + a.x * s),
+			new Vector3(a.x * a.z * k + a.y * s, a.y * a.z * k - a.x * s, a.z * a.z * k + c));
+	}
+
+	// The rotation whose -Z axis points along `direction`.
+	static func lookingAt(direction : Vector3, ?up : Vector3) : Basis {
+		var back := direction.negated().normalized();
+		if (back.lengthSquared() == 0) throw new Error("Cannot look at a point from the same point");
+		var side := (up == null ? Vector3.up() : up).cross(back);
+		if (side.lengthSquared() < 0.0000000001) {
+			// Straight along the up vector: any side will do.
+			side = (LuaMath.abs(back.x) < 0.9 ? Vector3.right() : Vector3.forward()).cross(back);
+		}
+		side = side.normalized();
+		return new Basis(side, back.cross(side), back);
+	}
+
+	func copy() : Basis { return new Basis(x.copy(), y.copy(), z.copy()); }
+
+	// A vector turned and scaled by this.
+	func xform(v : Vector3) : Vector3 {
+		return new Vector3(
+			x.x * v.x + y.x * v.y + z.x * v.z,
+			x.y * v.x + y.y * v.y + z.y * v.z,
+			x.z * v.x + y.z * v.y + z.z * v.z);
+	}
+
+	// `inner` first, then this.
+	func multiply(inner : Basis) : Basis {
+		return new Basis(xform(inner.x), xform(inner.y), xform(inner.z));
+	}
+
+	// Scaled along its own axes.
+	func scaledLocal(by : Vector3) : Basis {
+		return new Basis(x.scaled(by.x), y.scaled(by.y), z.scaled(by.z));
+	}
+
+	func determinant() : Float { return x.dot(y.cross(z)); }
+
+	func inverse() : Basis {
+		var d := determinant();
+		if (d == 0) throw new Error("A basis with a scale of zero has no inverse");
+		var a := y.cross(z).scaled(1 / d);
+		var b := z.cross(x).scaled(1 / d);
+		var c := x.cross(y).scaled(1 / d);
+		return new Basis(new Vector3(a.x, b.x, c.x), new Vector3(a.y, b.y, c.y), new Vector3(a.z, b.z, c.z));
+	}
+
+	// All negative when the basis mirrors, as in Godot.
+	func getScale() : Vector3 {
+		var sign := determinant() < 0 ? -1.0 : 1.0;
+		return new Vector3(x.length() * sign, y.length() * sign, z.length() * sign);
+	}
+
+	// Without the scale and any shear.
+	func orthonormalized() : Basis {
+		var a := x.normalized();
+		var b := y.subtract(a.scaled(a.dot(y))).normalized();
+		var c := z.subtract(a.scaled(a.dot(z))).subtract(b.scaled(b.dot(z))).normalized();
+		return new Basis(a, b, c);
+	}
+
+	// The rotation as Euler angles.
+	func getEuler() : Vector3 {
+		var r := orthonormalized();
+		if (r.determinant() < 0) r = r.scaledLocal(new Vector3(-1, -1, -1));
+		var s := -r.z.y;
+		if (s > 0.9999999) return new Vector3(Angle.PI / 2, LuaMath.atan2(r.y.x, r.x.x), 0);
+		if (s < -0.9999999) return new Vector3(-Angle.PI / 2, LuaMath.atan2(-r.y.x, r.x.x), 0);
+		return new Vector3(LuaMath.asin(s), LuaMath.atan2(r.z.x, r.z.z), LuaMath.atan2(r.x.y, r.y.y));
+	}
+
+	func isEqualApprox(o : Basis) : Bool {
+		return x.isEqualApprox(o.x) && y.isEqualApprox(o.y) && z.isEqualApprox(o.z);
+	}
+
+	func toString() : String { return "[X: " + x + ", Y: " + y + ", Z: " + z + "]"; }
+}
+
+// A basis and a position.
+class Transform3D {
+	var basis : Basis;
+	var origin : Vector3;
+
+	constructor(?basis : Basis, ?origin : Vector3) {
+		this.basis = basis == null ? new Basis() : basis;
+		this.origin = origin == null ? new Vector3() : origin;
+	}
+
+	func copy() : Transform3D { return new Transform3D(basis.copy(), origin.copy()); }
+	func xform(point : Vector3) : Vector3 { return basis.xform(point).add(origin); }
+
+	// `inner` first, then this: parent.multiply(child) is the child's global transform.
+	func multiply(inner : Transform3D) : Transform3D {
+		return new Transform3D(basis.multiply(inner.basis), xform(inner.origin));
+	}
+
+	func inverse() : Transform3D {
+		var b := basis.inverse();
+		return new Transform3D(b, b.xform(origin).negated());
+	}
+
+	func isEqualApprox(o : Transform3D) : Bool {
+		return basis.isEqualApprox(o.basis) && origin.isEqualApprox(o.origin);
+	}
+
+	func toString() : String { return "[" + basis + ", O: " + origin + "]"; }
+}
+
+// The 2D one: where the X and Y axes go, and a position.
+class Transform2D {
+	var xx : Float;
+	var xy : Float;
+	var yx : Float;
+	var yy : Float;
+	var ox : Float;
+	var oy : Float;
+
+	// The X axis is (xx, xy), the Y axis (yx, yy) and the origin (ox, oy).
+	constructor(xx : Float = 1.0, xy : Float = 0.0, yx : Float = 0.0, yy : Float = 1.0, ox : Float = 0.0, oy : Float = 0.0) {
+		this.xx = xx;
+		this.xy = xy;
+		this.yx = yx;
+		this.yy = yy;
+		this.ox = ox;
+		this.oy = oy;
+	}
+
+	static func fromParts(position : Vector2, rotation : Float, scale : Vector2, skew : Float = 0.0) : Transform2D {
+		return new Transform2D(
+			LuaMath.cos(rotation) * scale.x, LuaMath.sin(rotation) * scale.x,
+			-LuaMath.sin(rotation + skew) * scale.y, LuaMath.cos(rotation + skew) * scale.y,
+			position.x, position.y);
+	}
+
+	func copy() : Transform2D { return new Transform2D(xx, xy, yx, yy, ox, oy); }
+	func getOrigin() : Vector2 { return new Vector2(ox, oy); }
+	func getRotation() : Float { return LuaMath.atan2(xy, xx); }
+	func determinant() : Float { return xx * yy - xy * yx; }
+
+	func getScale() : Vector2 {
+		var y := LuaMath.sqrt(yx * yx + yy * yy);
+		return new Vector2(LuaMath.sqrt(xx * xx + xy * xy), determinant() < 0 ? -y : y);
+	}
+
+	func getSkew() : Float {
+		var s := getScale();
+		if (s.x == 0 || s.y == 0) return 0;
+		return LuaMath.acos(LuaMath.max(-1, LuaMath.min(1, (xx * yx + xy * yy) / (s.x * s.y)))) - Angle.PI / 2;
+	}
+
+	func xform(point : Vector2) : Vector2 {
+		return new Vector2(xx * point.x + yx * point.y + ox, xy * point.x + yy * point.y + oy);
+	}
+
+	// `inner` first, then this.
+	func multiply(inner : Transform2D) : Transform2D {
+		return new Transform2D(
+			xx * inner.xx + yx * inner.xy, xy * inner.xx + yy * inner.xy,
+			xx * inner.yx + yx * inner.yy, xy * inner.yx + yy * inner.yy,
+			xx * inner.ox + yx * inner.oy + ox, xy * inner.ox + yy * inner.oy + oy);
+	}
+
+	func inverse() : Transform2D {
+		var d := determinant();
+		if (d == 0) throw new Error("A transform with a scale of zero has no inverse");
+		return new Transform2D(yy / d, -xy / d, -yx / d, xx / d, (yx * oy - yy * ox) / d, (xy * ox - xx * oy) / d);
+	}
+
+	func toString() : String {
+		return "[X: (" + xx + ", " + xy + "), Y: (" + yx + ", " + yy + "), O: (" + ox + ", " + oy + ")]";
+	}
+}

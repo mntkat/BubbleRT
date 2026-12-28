@@ -282,6 +282,34 @@ static void test_zip_and_msgpack(const String &p_tmp) {
 	d["b"] = -200;
 	CHECK(msgpack_encode(d) == String("\x82\xa1" "a\x01\xa1" "b\xd1\xff\x38", 9));
 	CHECK(msgpack_encode(Variant(1.0)) == String("\xcb\x3f\xf0\0\0\0\0\0\0", 9));
+
+	Array items;
+	items.push_back(d);
+	items.push_back(Variant());
+	items.push_back(true);
+	items.push_back(-1.5);
+	items.push_back((int64_t)-5000000000LL);
+	items.push_back((int64_t)3000000000LL);
+	items.push_back(String(300, 'x'));
+	Array many;
+	for (int i = 0; i < 70000; i++) {
+		many.push_back(i);
+	}
+	items.push_back(many);
+	String packed = msgpack_encode(items);
+	Variant back;
+	CHECK(msgpack_decode(packed, back) == OK);
+	CHECK(msgpack_encode(back) == packed);
+	CHECK_EQ((int64_t)back.as_array().size(), 8);
+	CHECK(msgpack_decode(String("\xca\x3f\x80\0\0", 5), back) == OK && back == Variant(1.0));
+	// Data that is cut short, has something after it, claims to be huge or is nested without end.
+	for (int i = 0; i < 40; i++) {
+		CHECK(msgpack_decode(packed.substr(0, i), back) != OK);
+	}
+	CHECK(msgpack_decode(packed + "x", back) != OK);
+	CHECK(msgpack_decode(String("\xdd\xff\xff\xff\xff", 5), back) != OK);
+	CHECK(msgpack_decode(String("\xdb\xff\xff\xff\xff" "a", 6), back) != OK);
+	CHECK(msgpack_decode(String(100000, '\x91'), back) != OK);
 }
 
 // Lua tests
@@ -695,6 +723,7 @@ int main(int argc, char **argv) {
 	test_project(tests + "/projects", "hello_lua", tmp, false, std::vector<String>(1, lib));
 	test_project(tests + "/projects", "hello_fizzle", tmp, true);
 	test_project(tests + "/projects", "hello_ui", tmp, true);
+	test_project(tests + "/projects", "hello_scene", tmp, true);
 	test_project(tests + "/projects", "hello_src", tmp, true);
 	test_project(tests + "/projects", "hello_src_lua", tmp, false);
 	test_source_dir(tests + "/projects", tmp);

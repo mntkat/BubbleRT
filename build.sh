@@ -174,6 +174,10 @@ if [ "$RUN_TESTS" = 1 ]; then
 		NAMES+=("$t")
 		PIDS+=($!)
 	done
+	"$OUT/BubbleRT" build "$ROOT/tests/extensions/scene/scene.fzproj" -o "$LOGS/scene.fzx" >/dev/null
+	BUBBLERT_EXTENSIONS="$OUT/extensions" "$OUT/BubbleRT" run "$LOGS/scene.fzx" >"$LOGS/scene.log" 2>&1 &
+	NAMES+=(scene)
+	PIDS+=($!)
 	# The browser plugin's side of an app, without a browser. The app is given a file and a folder that
 	# it must not get at.
 	if [ -x "$OUT/npapi/test_player" ]; then

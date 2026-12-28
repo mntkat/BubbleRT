@@ -1,0 +1,295 @@
+// 2D scenes, after libsunaba's base2d, and the components for user interface and sound.
+namespace BubbleRT.Scene;
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+
+// A component that draws in 2D, over the 3D of the scene. Override draw() and call Renderer there.
+class Visual2D extends Behavior {
+	var visible : Bool = true;
+	// Higher ones are drawn over lower ones, and otherwise later objects over earlier.
+	var zIndex : Int = 0;
+
+	// The object's transform is set, so (0, 0) is where the object is.
+	func draw() : Void { }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["visible"] = visible;
+		data["zIndex"] = zIndex;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		visible = getProperty(data, "visible", visible);
+		zIndex = getProperty(data, "zIndex", zIndex);
+	}
+
+	// The nearest transform, which may be of an object above.
+	func _place() : CanvasTransform {
+		if (transform2D != null) return transform2D;
+		return gameObject.getComponentInParent(CanvasTransform);
+	}
+}
+
+// What the window shows of the 2D scene. A scene uses its first enabled one.
+class Camera2D extends Behavior {
+	static get ANCHOR_MODE_FIXED_TOP_LEFT() : Int { return 0; }
+	static get ANCHOR_MODE_DRAG_CENTER() : Int { return 1; }
+
+	var offset : Vector2 = new Vector2(0, 0);
+	// 2 shows everything twice as large.
+	var zoom : Vector2 = new Vector2(1, 1);
+	var ignoreRotation : Bool = true;
+	// Whether the camera is at the middle of the window or its corner.
+	var anchorMode : Int = 1;
+
+	func _attach() : Void { scene._cameras2D.append(this); }
+	func _detach() : Void { scene._cameras2D = Types.without(scene._cameras2D, this); }
+
+	// From the scene to the window.
+	func getCanvasTransform() : Transform2D {
+		var at := new Vector2(0, 0);
+		var turn := 0.0;
+		var place := gameObject.getComponentInParent(CanvasTransform);
+		if (place != null) {
+			at = place.globalPosition;
+			if (!ignoreRotation) turn = place.globalRotation;
+		}
+		var view := scene.viewportSize;
+		var middle := anchorMode == ANCHOR_MODE_DRAG_CENTER ? new Vector2(view.x / 2, view.y / 2) : new Vector2(0, 0);
+		var screen := new Transform2D(zoom.x, 0, 0, zoom.y, middle.x, middle.y);
+		return screen.multiply(Transform2D.fromParts(new Vector2(at.x + offset.x, at.y + offset.y), turn, new Vector2(1, 1)).inverse());
+	}
+
+	// The point of the scene under a point of the window, such as the mouse.
+	func toScene(point : Vector2) : Vector2 { return getCanvasTransform().inverse().xform(point); }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "offset", offset);
+		setProperty(data, "zoom", zoom);
+		data["ignoreRotation"] = ignoreRotation;
+		data["anchorMode"] = anchorMode;
+		data["enabled"] = enabled;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		offset = getProperty(data, "offset", offset);
+		zoom = getProperty(data, "zoom", zoom);
+		ignoreRotation = getProperty(data, "ignoreRotation", ignoreRotation);
+		anchorMode = getProperty(data, "anchorMode", anchorMode);
+		enabled = getProperty(data, "enabled", enabled);
+	}
+}
+
+// A picture, or one frame of a sheet of hframes by vframes.
+class Sprite2D extends Visual2D {
+	// Scene files keep the path of a texture that ResourceLoader loaded.
+	var texture : Texture2D;
+	var modulate : Color = new Color(1, 1, 1);
+	var centered : Bool = true;
+	var offset : Vector2 = new Vector2(0, 0);
+	var flipH : Bool;
+	var flipV : Bool;
+	var hframes : Int = 1;
+	var vframes : Int = 1;
+	var frame : Int = 0;
+	// Only this part of the texture, in its pixels.
+	var regionEnabled : Bool;
+	var regionRect : Rect2 = new Rect2(0, 0, 0, 0);
+
+	// Where it is on the object.
+	func getRect() : Rect2 {
+		var part := getSource();
+		var at := centered ? new Vector2(offset.x - part.size.x / 2, offset.y - part.size.y / 2) : offset;
+		return new Rect2(at, part.size);
+	}
+
+	// The part of the texture that it shows.
+	func getSource() : Rect2 {
+		if (texture == null) return new Rect2(0, 0, 0, 0);
+		var all := regionEnabled ? regionRect : new Rect2(new Vector2(0, 0), texture.getSize());
+		var w := all.size.x / hframes;
+		var h := all.size.y / vframes;
+		return new Rect2(all.position.x + (frame % hframes) * w, all.position.y + (frame / hframes) * h, w, h);
+	}
+
+	func draw() : Void {
+		var handle := SceneRenderer.textureOf(texture);
+		if (handle == null) return;
+		var from := getSource();
+		var to := getRect();
+		if (flipH || flipV) {
+			var middle := to.getCenter();
+			Renderer.translate(middle.x, middle.y);
+			Renderer.scale(flipH ? -1.0 : 1.0, flipV ? -1.0 : 1.0);
+			Renderer.translate(-middle.x, -middle.y);
+		}
+		Renderer.drawTextureRegion(handle, from.position.x, from.position.y, from.size.x, from.size.y,
+			to.position.x, to.position.y, to.size.x, to.size.y, SceneRenderer.rgbOf(modulate), SceneRenderer.alphaOf(modulate));
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["texture"] = DataUtils.texturePath(texture);
+		setProperty(data, "modulate", modulate);
+		data["centered"] = centered;
+		setProperty(data, "offset", offset);
+		data["flipH"] = flipH;
+		data["flipV"] = flipV;
+		data["hframes"] = hframes;
+		data["vframes"] = vframes;
+		data["frame"] = frame;
+		data["regionEnabled"] = regionEnabled;
+		setProperty(data, "regionRect", regionRect);
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		texture = DataUtils.loadTexture(data["texture"]);
+		modulate = getProperty(data, "modulate", modulate);
+		centered = getProperty(data, "centered", centered);
+		offset = getProperty(data, "offset", offset);
+		flipH = getProperty(data, "flipH", flipH);
+		flipV = getProperty(data, "flipV", flipV);
+		hframes = getProperty(data, "hframes", hframes);
+		vframes = getProperty(data, "vframes", vframes);
+		frame = getProperty(data, "frame", frame);
+		regionEnabled = getProperty(data, "regionEnabled", regionEnabled);
+		regionRect = getProperty(data, "regionRect", regionRect);
+	}
+}
+
+// Shows a Widget, from a BXML file or made in code, over the scene while the object is active.
+class UiDocument extends Behavior {
+	private var shown : Widget;
+	private var file : String = "";
+
+	get widget() : Widget {
+		if (shown == null || shown.isNull()) {
+			shown = new Widget();
+			shown.setAnchorsPreset(Control.PRESET_FULL_RECT);
+			shown.mouseFilter = 2; // Ignore: what it does not use is for the scene.
+			if (file != "") shown.load(file);
+		}
+		return shown;
+	}
+	// The one that was there is freed.
+	set widget(value : Widget) {
+		var old := shown;
+		if (old != null && !old.isNull() && !old.equals(value)) {
+			if (old.isInsideTree()) old.queueFree();
+			else old.free();
+		}
+		shown = value;
+		if (isActiveAndEnabled()) _attach();
+	}
+
+	get path() : String { return file; }
+	set path(value : String) {
+		file = "";
+		if (value != "") widget.load(value);
+		file = value;
+	}
+
+	func _attach() : Void {
+		if (widget.getParent() == null) scene.addChild(widget);
+		widget.visible = true;
+	}
+
+	func _detach() : Void {
+		if (shown == null || shown.isNull()) return;
+		shown.visible = false;
+	}
+
+	func onExitTree() : Void {
+		if (shown == null || shown.isNull()) return;
+		// The object may go into another scene. When all of the scene leaves, the widget stays in it.
+		var parent := shown.getParent();
+		if (parent != null && scene._inTree) parent.removeChild(shown);
+	}
+
+	func onEnd() : Void {
+		if (shown == null || shown.isNull()) return;
+		if (shown.isInsideTree()) shown.queueFree();
+		else shown.free();
+		shown = null;
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["path"] = file;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void { path = getProperty(data, "path", ""); }
+}
+
+// Plays a PCM WAV file with the SDL12 extension's mixer. It sounds the same from everywhere.
+class AudioSource extends Behavior {
+	// Plays when it starts.
+	var autoplay : Bool;
+	var loop : Bool;
+	// 0 to 1, from the next play().
+	var volumeLinear : Float = 1.0;
+	var stream : SDL12Sound;
+
+	private var file : String = "";
+	private var channel : Int = -1;
+
+	// The stream's file.
+	get path() : String { return file; }
+	set path(value : String) {
+		file = value;
+		stream = null;
+	}
+
+	get playing() : Bool { return ownsChannel() && SDL12.isPlaying(channel); }
+
+	func play() : Void {
+		stop();
+		if (stream == null) {
+			if (file == "") throw new Error("An AudioSource needs a path or stream");
+			var bytes := gameObject.io.loadBytes(file);
+			if (bytes == null) throw new Error("Cannot read " + file);
+			stream = SDL12.loadSound(bytes);
+		}
+		channel = SDL12.playSound(stream, volumeLinear, loop);
+		owners[channel] = this;
+	}
+
+	func stop() : Void {
+		if (ownsChannel()) {
+			SDL12.stopChannel(channel);
+			owners.remove(channel);
+		}
+		channel = -1;
+	}
+
+	func onStart() : Void { if (autoplay) play(); }
+	func onDisable() : Void { stop(); }
+
+	// A channel that has finished may be playing another's sound by now.
+	private static var owners : Dictionary<Int, AudioSource> = {};
+	private func ownsChannel() : Bool { return channel >= 0 && owners[channel] == this; }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["path"] = file;
+		data["autoplay"] = autoplay;
+		data["loop"] = loop;
+		data["volumeLinear"] = volumeLinear;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		path = getProperty(data, "path", file);
+		autoplay = getProperty(data, "autoplay", autoplay);
+		loop = getProperty(data, "loop", loop);
+		volumeLinear = getProperty(data, "volumeLinear", volumeLinear);
+	}
+}

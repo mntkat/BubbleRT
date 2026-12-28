@@ -1,0 +1,9 @@
+// Scenes of game objects and components, in 3D and 2D.
+// #import "bubblert://Scene.fz", then `using BubbleRT.Scene;`.
+#import "./UI.fz"
+#import "./Scene/GameObject.fz"
+#import "./Scene/Transforms.fz"
+#import "./Scene/Components3D.fz"
+#import "./Scene/Components2D.fz"
+#import "./Scene/SceneRenderer.fz"
+#import "./Scene/SceneFile.fz"

@@ -2,6 +2,7 @@
 
 #include "../core/class_db.h"
 #include "../core/string_utils.h"
+#include "../project/msgpack.h"
 #include "io_zip.h"
 
 #include <algorithm>
@@ -200,6 +201,7 @@ Array IoManager::get_file_list(const String &p_path, const String &p_extension, 
 
 void register_io_types() {
 	ClassDB::register_class<IoInterface>();
+	ClassDB::register_class<MessagePack>();
 	ClassDB::register_class<SystemIoBase>();
 	ClassDB::register_class<FileSystemIo>();
 	ClassDB::register_abstract_class<VirtualIo>();

@@ -1,0 +1,4 @@
+{ "path": "app://Enemy.vpfb", "classType": "sunaba.Prefab", "name": "Enemy", "components": [
+	{ "type": "sunaba.base3d.Entity3D", "data": { "position": { "type": 9, "value": [5, 0, 0] } } },
+	{ "type": "Game.Health", "data": { "points": 10 } }
+], "children": [ { "path": "", "name": "Head", "components": [], "children": [] } ] }

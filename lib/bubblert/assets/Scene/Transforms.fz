@@ -1,0 +1,343 @@
+// Where an object is: SpatialTransform in 3D (libsunaba's Entity3D) and CanvasTransform in 2D
+// (Entity2D). Each is relative to the nearest object above that has one of its kind.
+//
+// Vectors and transforms are given out as copies: set the property to change it, as in
+// `transform.position = transform.position.add(step);`.
+namespace BubbleRT.Scene;
+
+using BubbleRT.Core;
+using BubbleRT.UI;
+
+class SpatialTransform extends Behavior {
+	var rotationOrder : Int = 2;
+
+	private var place : Vector3 = new Vector3();
+	private var euler : Vector3 = new Vector3();
+	private var size : Vector3 = new Vector3(1, 1, 1);
+	private var axes : Basis = new Basis();
+	private var shown : Bool = true;
+	// The global transform, or null when it is out of date, and the same for the Renderer.
+	private var known : Transform3D;
+	private var matrix : ArrayList;
+
+	get visible() : Bool { return shown; }
+	set visible(value : Bool) { shown = value; }
+	func show() : Void { shown = true; }
+	func hide() : Void { shown = false; }
+
+	// Whether it and every transform above it is shown.
+	func isVisibleInTree() : Bool {
+		var t := this;
+		while (t != null) {
+			if (!t.visible) return false;
+			t = t.getParentTransform();
+		}
+		return true;
+	}
+
+	get position() : Vector3 { return place.copy(); }
+	set position(value : Vector3) {
+		place = value.copy();
+		changed();
+	}
+
+	// Euler angles in radians, applied in the order YXZ.
+	get rotation() : Vector3 { return euler.copy(); }
+	set rotation(value : Vector3) {
+		euler = value.copy();
+		axes = Basis.fromEuler(euler).scaledLocal(size);
+		changed();
+	}
+
+	get rotationDegrees() : Vector3 { return euler.scaled(Angle.toDegrees(1)); }
+	set rotationDegrees(value : Vector3) { rotation = value.scaled(Angle.toRadians(1)); }
+
+	get scale() : Vector3 { return size.copy(); }
+	set scale(value : Vector3) {
+		size = value.copy();
+		axes = Basis.fromEuler(euler).scaledLocal(size);
+		changed();
+	}
+
+	// The rotation and scale.
+	get basis() : Basis { return axes.copy(); }
+	set basis(value : Basis) {
+		axes = value.copy();
+		euler = axes.getEuler();
+		size = axes.getScale();
+		changed();
+	}
+
+	get localTransform() : Transform3D { return new Transform3D(axes.copy(), place.copy()); }
+	set localTransform(value : Transform3D) {
+		place = value.origin.copy();
+		basis = value.basis;
+	}
+
+	get globalTransform() : Transform3D { return _global().copy(); }
+	set globalTransform(value : Transform3D) {
+		var parent := getParentTransform();
+		localTransform = parent == null ? value : parent._global().inverse().multiply(value);
+	}
+
+	get globalPosition() : Vector3 { return _global().origin.copy(); }
+	set globalPosition(value : Vector3) {
+		var parent := getParentTransform();
+		position = parent == null ? value : parent.toLocal(value);
+	}
+
+	get globalBasis() : Basis { return _global().basis.copy(); }
+	set globalBasis(value : Basis) {
+		var parent := getParentTransform();
+		basis = parent == null ? value : parent._global().basis.inverse().multiply(value);
+	}
+
+	get globalRotation() : Vector3 { return _global().basis.getEuler(); }
+	set globalRotation(value : Vector3) { globalBasis = Basis.fromEuler(value).scaledLocal(_global().basis.getScale()); }
+	get globalRotationDegrees() : Vector3 { return globalRotation.scaled(Angle.toDegrees(1)); }
+	set globalRotationDegrees(value : Vector3) { globalRotation = value.scaled(Angle.toRadians(1)); }
+
+	// Unit vectors, in the scene's space.
+	get forward() : Vector3 { return _global().basis.z.negated().normalized(); }
+	get right() : Vector3 { return _global().basis.x.normalized(); }
+	get up() : Vector3 { return _global().basis.y.normalized(); }
+
+	// The transform this one is relative to, or null.
+	func getParentTransform() : SpatialTransform {
+		var o := gameObject == null ? null : gameObject.parent;
+		while (o != null) {
+			if (o.transform != null) return o.transform;
+			o = o.parent;
+		}
+		return null;
+	}
+
+	// Moves it along its own axes.
+	func translate(offset : Vector3) : Void { position = place.add(axes.xform(offset)); }
+	func globalTranslate(offset : Vector3) : Void { globalPosition = globalPosition.add(offset); }
+
+	// Turns it about an axis of its parent; the position stays.
+	func rotate(axis : Vector3, angle : Float) : Void { basis = Basis.fromAxisAngle(axis, angle).multiply(axes); }
+	func rotateX(angle : Float) : Void { rotate(new Vector3(1, 0, 0), angle); }
+	func rotateY(angle : Float) : Void { rotate(new Vector3(0, 1, 0), angle); }
+	func rotateZ(angle : Float) : Void { rotate(new Vector3(0, 0, 1), angle); }
+	// About one of its own axes.
+	func rotateObjectLocal(axis : Vector3, angle : Float) : Void { basis = axes.multiply(Basis.fromAxisAngle(axis, angle)); }
+	func globalRotate(axis : Vector3, angle : Float) : Void {
+		globalBasis = Basis.fromAxisAngle(axis, angle).multiply(_global().basis);
+	}
+	func scaleObjectLocal(by : Vector3) : Void { scale = size.multiply(by); }
+	func orthonormalize() : Void { basis = axes.orthonormalized(); }
+	func setIdentity() : Void { localTransform = new Transform3D(); }
+
+	// Turns -Z toward a point of the scene.
+	func lookAt(target : Vector3, ?up : Vector3) : Void {
+		var g := _global();
+		globalBasis = Basis.lookingAt(target.subtract(g.origin), up).scaledLocal(g.basis.getScale());
+	}
+
+	func lookAtFromPosition(from : Vector3, target : Vector3, ?up : Vector3) : Void {
+		globalPosition = from;
+		lookAt(target, up);
+	}
+
+	func toGlobal(local : Vector3) : Vector3 { return _global().xform(local); }
+	func toLocal(global : Vector3) : Vector3 { return _global().inverse().xform(global); }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "position", place);
+		setProperty(data, "rotation", euler);
+		setProperty(data, "rotationDegrees", rotationDegrees);
+		setProperty(data, "scale", size);
+		if (!shown) data["visible"] = false;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		position = getProperty(data, "position", place);
+		if (data["rotation"] != null) rotation = getProperty(data, "rotation");
+		else rotationDegrees = getProperty(data, "rotationDegrees", rotationDegrees);
+		scale = getProperty(data, "scale", size);
+		shown = getProperty(data, "visible", true);
+	}
+
+	// Not a copy: only to be read.
+	func _global() : Transform3D {
+		if (known == null) {
+			var parent := getParentTransform();
+			var local := new Transform3D(axes, place);
+			known = parent == null ? local : parent._global().multiply(local);
+			matrix = null;
+		}
+		return known;
+	}
+
+	// The same for the Renderer.
+	func _matrix() : ArrayList {
+		var g := _global();
+		if (matrix == null) matrix = SceneRenderer.matrixOf(g);
+		return matrix;
+	}
+
+	// False if it was out of date already.
+	func _outdate() : Bool {
+		if (known == null) return false;
+		known = null;
+		return true;
+	}
+
+	private func changed() : Void {
+		if (gameObject != null) gameObject._moved3D();
+	}
+}
+
+class CanvasTransform extends Behavior {
+	private var place : Vector2 = new Vector2(0, 0);
+	private var angle : Float;
+	private var size : Vector2 = new Vector2(1, 1);
+	private var slant : Float;
+	private var shown : Bool = true;
+	private var known : Transform2D;
+
+	get visible() : Bool { return shown; }
+	set visible(value : Bool) { shown = value; }
+	func show() : Void { shown = true; }
+	func hide() : Void { shown = false; }
+
+	func isVisibleInTree() : Bool {
+		var t := this;
+		while (t != null) {
+			if (!t.visible) return false;
+			t = t.getParentTransform();
+		}
+		return true;
+	}
+
+	// In pixels, from the parent; without a Camera2D, (0, 0) is the window's top-left corner.
+	get position() : Vector2 { return new Vector2(place.x, place.y); }
+	set position(value : Vector2) {
+		place = new Vector2(value.x, value.y);
+		changed();
+	}
+
+	// Clockwise, in radians.
+	get rotation() : Float { return angle; }
+	set rotation(value : Float) {
+		angle = value;
+		changed();
+	}
+	get rotationDegrees() : Float { return Angle.toDegrees(angle); }
+	set rotationDegrees(value : Float) { rotation = Angle.toRadians(value); }
+
+	get scale() : Vector2 { return new Vector2(size.x, size.y); }
+	set scale(value : Vector2) {
+		size = new Vector2(value.x, value.y);
+		changed();
+	}
+
+	get skew() : Float { return slant; }
+	set skew(value : Float) {
+		slant = value;
+		changed();
+	}
+
+	get localTransform() : Transform2D { return Transform2D.fromParts(place, angle, size, slant); }
+	set localTransform(value : Transform2D) {
+		place = value.getOrigin();
+		angle = value.getRotation();
+		size = value.getScale();
+		slant = value.getSkew();
+		changed();
+	}
+
+	get globalTransform() : Transform2D { return _global().copy(); }
+	set globalTransform(value : Transform2D) {
+		var parent := getParentTransform();
+		localTransform = parent == null ? value : parent._global().inverse().multiply(value);
+	}
+
+	get globalPosition() : Vector2 { return _global().getOrigin(); }
+	set globalPosition(value : Vector2) {
+		var parent := getParentTransform();
+		position = parent == null ? value : parent.toLocal(value);
+	}
+
+	get globalRotation() : Float { return _global().getRotation(); }
+	set globalRotation(value : Float) {
+		var g := _global();
+		globalTransform = Transform2D.fromParts(g.getOrigin(), value, g.getScale(), g.getSkew());
+	}
+	get globalRotationDegrees() : Float { return Angle.toDegrees(globalRotation); }
+	set globalRotationDegrees(value : Float) { globalRotation = Angle.toRadians(value); }
+
+	get globalScale() : Vector2 { return _global().getScale(); }
+	set globalScale(value : Vector2) {
+		var g := _global();
+		globalTransform = Transform2D.fromParts(g.getOrigin(), g.getRotation(), value, g.getSkew());
+	}
+
+	func getParentTransform() : CanvasTransform {
+		var o := gameObject == null ? null : gameObject.parent;
+		while (o != null) {
+			if (o.transform2D != null) return o.transform2D;
+			o = o.parent;
+		}
+		return null;
+	}
+
+	// In the parent's space.
+	func translate(offset : Vector2) : Void { position = new Vector2(place.x + offset.x, place.y + offset.y); }
+	func globalTranslate(offset : Vector2) : Void {
+		var g := globalPosition;
+		globalPosition = new Vector2(g.x + offset.x, g.y + offset.y);
+	}
+	func rotate(radians : Float) : Void { rotation = angle + radians; }
+	func applyScale(ratio : Vector2) : Void { scale = new Vector2(size.x * ratio.x, size.y * ratio.y); }
+
+	// How far to turn for +X to point at a point of the scene.
+	func getAngleTo(point : Vector2) : Float {
+		var local := toLocal(point);
+		return LuaMath.atan2(local.y * size.y, local.x * size.x);
+	}
+	func lookAt(point : Vector2) : Void { rotate(getAngleTo(point)); }
+
+	func toGlobal(local : Vector2) : Vector2 { return _global().xform(local); }
+	func toLocal(global : Vector2) : Vector2 { return _global().inverse().xform(global); }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "position", place);
+		data["rotation"] = angle;
+		setProperty(data, "scale", size);
+		data["skew"] = slant;
+		if (!shown) data["visible"] = false;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		position = getProperty(data, "position", place);
+		rotation = getProperty(data, "rotation", angle);
+		scale = getProperty(data, "scale", size);
+		skew = getProperty(data, "skew", slant);
+		shown = getProperty(data, "visible", true);
+	}
+
+	func _global() : Transform2D {
+		if (known == null) {
+			var parent := getParentTransform();
+			known = parent == null ? localTransform : parent._global().multiply(localTransform);
+		}
+		return known;
+	}
+
+	func _outdate() : Bool {
+		if (known == null) return false;
+		known = null;
+		return true;
+	}
+
+	private func changed() : Void {
+		if (gameObject != null) gameObject._moved2D();
+	}
+}

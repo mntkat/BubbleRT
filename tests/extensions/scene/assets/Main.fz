@@ -1,0 +1,283 @@
+// Run by build.bat test. Draws scenes in a hidden window and reads the pixels back, on every backend
+// that starts here, and plays a sound with SDL's dummy driver.
+#import "bubblert://Scene.fz"
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+using BubbleRT.Scene;
+
+var LuaString : Any = require("string");
+var RED := new Color(1, 0, 0);
+var GREEN := new Color(0, 1, 0);
+var BLUE := new Color(0, 0, 1);
+var WHITE := new Color(1, 1, 1);
+
+class Stage {
+	var tree : SceneTree;
+	var window : Window;
+	var scene : SceneRoot;
+	var camera : Camera;
+	var eye : SpatialTransform;
+	var backend : String;
+	// Points to read when the frame is drawn, and what was there.
+	private var points : Array<Vector2>;
+	private var seen : Array<Int>;
+
+	constructor(backend : String) {
+		this.backend = backend;
+		tree = new SceneTree();
+		window = tree.root;
+		window.hidden = true;
+		window.size = new Vector2i(200, 100);
+		window.renderingBackend = backend;
+		window.onFrameDrawn(() => {
+			seen = [];
+			foreach (var p in points) seen.append(Renderer.getPixel(Int(p.x), Int(p.y)));
+		});
+		reset();
+	}
+
+	// An empty scene with a camera at (0, 0, 5).
+	func reset() : Void {
+		if (scene != null) scene.destroy();
+		scene = new SceneRoot();
+		window.addChild(scene);
+		var object := new GameObject("Eye");
+		eye = object.addComponent(SpatialTransform);
+		eye.position = new Vector3(0, 0, 5);
+		camera = object.addComponent(Camera);
+		scene.addGameObject(object);
+	}
+
+	func add(name : String, ?at : Vector3) : GameObject {
+		var object := new GameObject(name);
+		if (at != null) object.addComponent(SpatialTransform).position = at;
+		scene.addGameObject(object);
+		return object;
+	}
+
+	// A mesh in one color, without light unless `lit`.
+	func addMesh<T : PrimitiveMesh>(type : Class<T>, at : Vector3, color : Color, lit : Bool = false) : GameObject {
+		var object := add("Mesh", at);
+		object.addComponent(type);
+		var display := object.addComponent(MeshDisplay);
+		display.material.albedoColor = color;
+		if (!lit) display.material.shadingMode = StandardMaterial3D.SHADING_MODE_UNSHADED;
+		return object;
+	}
+
+	func pixels(at : Array<Vector2>) : Array<Int> {
+		points = at;
+		seen = null;
+		tree.process(0.0);
+		if (seen == null) throw new Error(backend + ": nothing was drawn");
+		return seen;
+	}
+
+	func expect(x : Float, y : Float, rgb : Int, what : String) : Void {
+		var got := pixels([new Vector2(x, y)])[0];
+		foreach (var unit : Int in [1, 256, 65536]) {
+			var off := LuaMath.floor(got / unit) % 256 - LuaMath.floor(rgb / unit) % 256;
+			if (off > 6 || off < -6) {
+				throw new Error(backend + " " + what + ": got " + LuaString.format("%06x", got) + ", expected " + LuaString.format("%06x", rgb));
+			}
+		}
+	}
+}
+
+func check(ok : Bool, what : String) : Void {
+	if (!ok) throw new Error(what);
+}
+
+func checkBackend(backend : String) : Void {
+	var s := new Stage(backend);
+
+	// The background, and a box where the camera says it is.
+	s.expect(100, 50, 0x4d4d4d, "background");
+	var environment := s.add("Environment").addComponent(WorldEnvironment);
+	environment.backgroundColor = new Color(0, 0, 0.5);
+	s.expect(100, 50, 0x000080, "environment");
+	var box := s.addMesh(BoxMesh, new Vector3(2, 1, 0), RED);
+	var at := s.camera.unprojectPosition(box.transform.position);
+	s.expect(at.x, at.y, 0xff0000, "box");
+	s.expect(100, 50, 0x000080, "beside the box");
+	s.expect(200 - at.x, at.y, 0x000080, "not mirrored");
+	s.expect(at.x, 100 - at.y, 0x000080, "not upside down");
+	// A child follows its parent, and the camera its own transform.
+	var arm := s.add("Arm", new Vector3(0, 0, 0));
+	arm.addChild(box);
+	arm.transform.rotationDegrees = new Vector3(0, 0, 90);
+	at = s.camera.unprojectPosition(new Vector3(-1, 2, 0));
+	s.expect(at.x, at.y, 0xff0000, "a turned parent");
+	s.eye.lookAtFromPosition(new Vector3(7, 4, 3), new Vector3(-1, 2, 0));
+	s.expect(100, 50, 0xff0000, "looking at the box");
+	s.eye.lookAtFromPosition(new Vector3(-1, 9, 0), new Vector3(-1, 2, 0));
+	s.expect(100, 50, 0xff0000, "looking down");
+	arm.transform.visible = false;
+	s.expect(100, 50, 0x000080, "a hidden parent");
+	arm.transform.visible = true;
+	box.active = false;
+	s.expect(100, 50, 0x000080, "an inactive object");
+	box.active = true;
+	box.getComponent(MeshDisplay).visible = false;
+	s.expect(100, 50, 0x000080, "a hidden mesh");
+	box.getComponent(MeshDisplay).visible = true;
+	s.camera.enabled = false;
+	s.expect(100, 50, 0x000080, "no camera");
+
+	// Without perspective.
+	s.reset();
+	s.camera.projection = Camera.PROJECTION_ORTHOGONAL;
+	s.camera.size = 4;
+	s.addMesh(BoxMesh, new Vector3(1, 0, -50), GREEN);
+	s.expect(125, 50, 0x00ff00, "orthogonal box");
+	s.expect(114, 50, 0x00ff00, "orthogonal box's edge");
+	s.expect(110, 50, 0x4d4d4d, "beside the orthogonal box");
+
+	// Light, on a sphere, a box and a mirrored box.
+	s.reset();
+	s.add("Environment").addComponent(WorldEnvironment).ambientLightColor = new Color(0, 0, 0);
+	var lamp := s.add("Lamp", new Vector3(0, 0, 0));
+	var light := lamp.addComponent(DirectionalLight);
+	var solid := s.addMesh(BoxMesh, new Vector3(0, 0, 0), WHITE, true);
+	s.expect(100, 50, 0xffffff, "lit");
+	light.lightEnergy = 0.5;
+	light.lightColor = new Color(1, 0.5, 0);
+	s.expect(100, 50, 0x804000, "the light's color");
+	solid.transform.scale = new Vector3(-1, 1, 1);
+	s.expect(100, 50, 0x804000, "a mirrored box");
+	solid.removeComponent(BoxMesh);
+	solid.addComponent(SphereMesh);
+	s.expect(100, 50, 0x804000, "a sphere");
+	lamp.transform.rotationDegrees = new Vector3(0, 180, 0);
+	s.expect(100, 50, 0x000000, "lit from behind");
+	lamp.active = false;
+	s.scene.getComponents(WorldEnvironment)[0].ambientLightColor = new Color(0, 0.5, 0);
+	s.expect(100, 50, 0x008000, "ambient light");
+
+	// The sides that planes are seen from.
+	s.reset();
+	var plane := s.addMesh(PlaneMesh, new Vector3(0, 0, 0), BLUE).getComponent(PlaneMesh);
+	foreach (var side : Int in [PlaneMesh.FACE_X, PlaneMesh.FACE_Y, PlaneMesh.FACE_Z]) {
+		plane.orientation = side;
+		var from := new Vector3(side == 0 ? 5.0 : 0.0, side == 1 ? 5.0 : 0.0, side == 2 ? 5.0 : 0.0);
+		s.eye.lookAtFromPosition(from, new Vector3(0, 0, 0));
+		s.expect(100, 50, 0x0000ff, "the front of plane " + side);
+		s.eye.lookAtFromPosition(from.negated(), new Vector3(0, 0, 0));
+		s.expect(100, 50, 0x4d4d4d, "the back of plane " + side);
+	}
+	plane.getComponent(MeshDisplay).material.cullMode = StandardMaterial3D.CULL_DISABLED;
+	s.expect(100, 50, 0x0000ff, "a plane with two sides");
+
+	// See-through ones, added from front to back, over a solid one added last.
+	s.reset();
+	s.addMesh(QuadMesh, new Vector3(0, 0, 2), new Color(0, 1, 0, 0.5));
+	s.addMesh(QuadMesh, new Vector3(0, 0, 1), new Color(0, 0, 1, 0.5));
+	s.addMesh(QuadMesh, new Vector3(0, 0, 0), RED);
+	s.expect(100, 50, 0x408040, "see-through");
+
+	// A texture, the right way up: red and green over blue and white.
+	var top : String = LuaString.rep(LuaString.char(255, 0, 0, 255), 8) + LuaString.rep(LuaString.char(0, 255, 0, 255), 8);
+	var bottom : String = LuaString.rep(LuaString.char(0, 0, 255, 255), 8) + LuaString.rep(LuaString.char(255, 255, 255, 255), 8);
+	var texture := Texture2D.createFromRgba(16, 16, LuaString.rep(top, 8) + LuaString.rep(bottom, 8));
+	s.reset();
+	s.eye.position = new Vector3(0, 0, 1);
+	var picture := s.addMesh(QuadMesh, new Vector3(0, 0, 0), WHITE);
+	picture.getComponent(MeshDisplay).material.albedoTexture = texture;
+	s.expect(90, 40, 0xff0000, "texture's top left");
+	s.expect(110, 40, 0x00ff00, "texture's top right");
+	s.expect(90, 60, 0x0000ff, "texture's bottom left");
+
+	// 2D, over the 3D.
+	var ship := s.add("Ship");
+	var place := ship.addComponent(CanvasTransform);
+	place.position = new Vector2(100, 50);
+	place.scale = new Vector2(1.25, 1.25);
+	var sprite := ship.addComponent(Sprite2D);
+	sprite.texture = texture;
+	sprite.modulate = new Color(1, 1, 0);
+	s.expect(107, 57, 0xffff00, "sprite");
+	s.expect(93, 57, 0x000000, "sprite's bottom left");
+	s.expect(120, 44, 0x00ff00, "beside the sprite");
+	sprite.modulate = WHITE;
+	sprite.flipH = true;
+	s.expect(93, 43, 0x00ff00, "a flipped sprite");
+	sprite.flipH = false;
+	place.rotationDegrees = 90;
+	s.expect(107, 43, 0xff0000, "a turned sprite");
+	place.rotationDegrees = 0;
+	sprite.hframes = 2;
+	sprite.frame = 1;
+	s.expect(100, 43, 0x00ff00, "a sprite's frame");
+	var cover := s.add("Cover");
+	cover.addComponent(CanvasTransform).scale = new Vector2(12, 12);
+	cover.transform2D.position = new Vector2(100, 50);
+	var over := cover.addComponent(Sprite2D);
+	over.texture = texture;
+	over.modulate = new Color(0, 0, 0);
+	s.expect(100, 43, 0x000000, "a later sprite");
+	over.zIndex = -1;
+	s.expect(100, 43, 0x00ff00, "a sprite behind");
+	cover.destroy();
+	var camera := s.add("Camera2D");
+	camera.addComponent(CanvasTransform).position = new Vector2(100, 40);
+	camera.addComponent(Camera2D).zoom = new Vector2(2, 2);
+	s.expect(100, 56, 0x00ff00, "Camera2D");
+	s.expect(100, 86, 0xffffff, "Camera2D's zoom");
+
+	// The interface is over it all, and a scene that goes leaves the window as it was.
+	var fill := new ColorRect();
+	fill.color = RED;
+	fill.size = new Vector2(20, 20);
+	var hud := s.add("Hud").addComponent(UiDocument);
+	hud.widget.addChild(fill);
+	s.expect(10, 10, 0xff0000, "UiDocument");
+	s.expect(100, 56, 0x00ff00, "beside the UiDocument");
+	hud.gameObject.destroy();
+	s.expect(10, 10, 0x4d4d4d, "without the UiDocument");
+	s.scene.destroy();
+	s.scene = null;
+	s.tree.process(0.0);
+	s.tree.quit();
+	print("ok   Scene " + backend);
+}
+
+func checkSound() : Void {
+	var tree := new SceneTree();
+	tree.root.headless = true;
+	var scene := new SceneRoot();
+	tree.root.addChild(scene);
+	var bell := new GameObject("Bell");
+	var source := bell.addComponent(AudioSource);
+	source.path = "app://beep.wav";
+	source.loop = true;
+	source.autoplay = true;
+	check(!source.playing, "plays before it starts");
+	scene.addGameObject(bell);
+	check(source.playing, "autoplay");
+	bell.active = false;
+	check(!source.playing, "stops with its object");
+	bell.active = true;
+	check(!source.playing, "autoplay is once");
+	source.play();
+	check(source.playing, "play");
+	bell.destroy();
+	check(!source.playing, "stops when destroyed");
+	print("ok   Scene sound");
+}
+
+var ran := 0;
+foreach (var name : String in Renderer.getBackends()) {
+	try {
+		Renderer.openWindow(200, 100, "probe", name, Renderer.FLAG_HIDDEN);
+	} catch (e) {
+		print("skip Scene " + name + ": " + e);
+		continue;
+	}
+	Renderer.closeWindow();
+	checkBackend(name);
+	ran++;
+}
+check(ran > 0, "no renderer backend could start");
+checkSound();

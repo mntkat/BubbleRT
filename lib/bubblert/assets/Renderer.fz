@@ -133,8 +133,13 @@ class Renderer {
 		command("begin_3d", [fov, near, far]);
 	}
 
-	static func lookAt(eyeX : Float, eyeY : Float, eyeZ : Float, targetX : Float, targetY : Float, targetZ : Float) : Void {
-		command("look_at", [eyeX, eyeY, eyeZ, targetX, targetY, targetZ]);
+	// The same without perspective: `height` is how much of the scene fits in the window.
+	static func begin3dOrtho(height : Float, near : Float = 0.1, far : Float = 1000.0) : Void {
+		command("begin_3d_ortho", [height, near, far]);
+	}
+
+	static func lookAt(eyeX : Float, eyeY : Float, eyeZ : Float, targetX : Float, targetY : Float, targetZ : Float, upX : Float = 0.0, upY : Float = 1.0, upZ : Float = 0.0) : Void {
+		command("look_at", [eyeX, eyeY, eyeZ, targetX, targetY, targetZ, upX, upY, upZ]);
 	}
 
 	// A directional light shining along (dx, dy, dz), for 3D drawing.
@@ -160,6 +165,12 @@ class Renderer {
 	}
 
 	static func scale(x : Float, y : Float, z : Float = 1.0) : Void { run("scale", [x, y, z]); }
+
+	// Where the X, Y and Z axes go, and the origin.
+	static func multiplyTransform(t : Transform3D) : Void {
+		var b := t.basis;
+		run("multiply_transform", [b.x.x, b.x.y, b.x.z, b.y.x, b.y.y, b.y.z, b.z.x, b.z.y, b.z.z, t.origin.x, t.origin.y, t.origin.z]);
+	}
 
 	static func clear(rgb : Int = 0) : Void { command("clear", [rgb]); }
 	static func clearDepth() : Void { command("clear_depth"); }

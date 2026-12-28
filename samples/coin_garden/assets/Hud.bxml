@@ -1,0 +1,9 @@
+<bxml fullscreen="true" name="hud">
+	<body>
+		<PanelContainer offsetLeft="12" offsetTop="12">
+			<MarginContainer margin="8">
+				<Label name="score" text="Coins: 0"/>
+			</MarginContainer>
+		</PanelContainer>
+	</body>
+</bxml>

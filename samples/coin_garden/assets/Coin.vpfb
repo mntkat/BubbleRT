@@ -1,0 +1,20 @@
+{
+	"path": "app://Coin.vpfb",
+	"classType": "sunaba.Prefab",
+	"name": "Coin",
+	"components": [
+		{ "type": "sunaba.base3d.Entity3D", "data": {} },
+		{ "type": "Garden.Coin", "data": { "speed": 120 } }
+	],
+	"children": [
+		{
+			"path": "", "classType": "sunaba.EntityData", "name": "Disc",
+			"components": [
+				{ "type": "sunaba.base3d.Entity3D", "data": { "scale": { "type": 9, "value": [1, 1, 0.2] } } },
+				{ "type": "sunaba.base3d.mesh.SphereMesh", "data": { "radius": 0.35, "height": 0.7, "radialSegments": 20, "rings": 10 } },
+				{ "type": "sunaba.base3d.mesh.MeshDisplay", "data": { "material": { "albedoColor": { "type": 20, "value": "ffc830ff" } } } }
+			],
+			"children": []
+		}
+	]
+}

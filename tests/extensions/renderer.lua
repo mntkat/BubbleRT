@@ -113,6 +113,13 @@ local function check_backend(name)
 	assert(r("pop_transform"))
 	near(r("get_pixel", 54, 35), 0xffff00, 4, name .. " rotated rect")
 	near(r("get_pixel", 58, 31), BG, 4, name .. " rotated rect is not horizontal")
+	-- The same as a matrix: the X axis goes down and the Y axis to the left.
+	r("push_transform")
+	r("multiply_transform", 0, 1, 0, -1, 0, 0, 0, 0, 1, 50, 30, 0)
+	assert(r("fill_rect", 0, 0, 10, 2, 0x00ffff))
+	r("pop_transform")
+	near(r("get_pixel", 49, 35), 0x00ffff, 4, name .. " rect with a matrix")
+	near(r("get_pixel", 51, 31), BG, 4, name .. " rect with a matrix is turned")
 	assert(r("pop_transform") == false)
 	assert(r("set_blend_mode", BLEND_ADD))
 	assert(r("fill_rect", 60, 44, 4, 4, 0x404040))
@@ -175,6 +182,16 @@ local function check_backend(name)
 	near(r("get_pixel", cx, cy), 0x000000, 6, name .. " cull front faces")
 	assert(r("set_cull_mode", 0))
 	r("set_lighting", false)
+
+	-- Without perspective 4 units fill the height, so the unit cube is 12 pixels wide at any distance.
+	for _, z in ipairs({ 0, -20 }) do
+		assert(r("begin_3d_ortho", 4) and r("look_at", 0, 0, 3, 0, 0, 0) and r("clear", 0))
+		r("translate", 0, 0, z)
+		assert(r("draw_mesh", cube))
+		near(r("get_pixel", cx - 5, cy - 5), 0x00ff00, 4, name .. " orthogonal cube")
+		near(r("get_pixel", cx + 7, cy), 0x000000, 4, name .. " beside the orthogonal cube")
+	end
+	assert(not r("begin_3d_ortho", 0) and not r("begin_3d_ortho", 1, 2, 1))
 
 	frame()
 	assert(r("draw_mesh", triangle))

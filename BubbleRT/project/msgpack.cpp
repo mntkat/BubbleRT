@@ -1,6 +1,7 @@
 #include "msgpack.h"
 
 #include "../core/array.h"
+#include "../core/class_db.h"
 #include "../core/dictionary.h"
 
 #include <string.h>
@@ -119,4 +120,160 @@ String msgpack_encode(const Variant &p_value) {
 	String out;
 	encode(out, p_value);
 	return out;
+}
+
+namespace {
+
+struct Decoder {
+	const unsigned char *data;
+	size_t size, pos;
+	bool failed;
+
+	uint64_t number(int p_bytes) {
+		if (size - pos < (size_t)p_bytes) {
+			failed = true;
+			return 0;
+		}
+		uint64_t v = 0;
+		for (int i = 0; i < p_bytes; i++) {
+			v = (v << 8) | data[pos++];
+		}
+		return v;
+	}
+
+	Variant string(uint64_t p_length) {
+		if (failed || p_length > size - pos) {
+			failed = true;
+			return Variant();
+		}
+		String s((const char *)data + pos, (size_t)p_length);
+		pos += (size_t)p_length;
+		return s;
+	}
+
+	Variant array(uint64_t p_length, int p_depth) {
+		Array a;
+		for (uint64_t i = 0; i < p_length && !failed; i++) {
+			a.push_back(value(p_depth + 1));
+		}
+		return a;
+	}
+
+	Variant map(uint64_t p_length, int p_depth) {
+		Dictionary d;
+		for (uint64_t i = 0; i < p_length && !failed; i++) {
+			Variant key = value(p_depth + 1);
+			d.set(key, value(p_depth + 1));
+		}
+		return d;
+	}
+
+	Variant value(int p_depth) {
+		if (p_depth > 200) {
+			failed = true;
+		}
+		int c = (int)number(1);
+		if (failed) {
+			return Variant();
+		}
+		if (c < 0x80) {
+			return Variant((int64_t)c);
+		}
+		if (c < 0x90) {
+			return map(c & 15, p_depth);
+		}
+		if (c < 0xa0) {
+			return array(c & 15, p_depth);
+		}
+		if (c < 0xc0) {
+			return string(c & 31);
+		}
+		if (c >= 0xe0) {
+			return Variant((int64_t)c - 256);
+		}
+		switch (c) {
+			case 0xc0:
+				return Variant();
+			case 0xc2:
+			case 0xc3:
+				return Variant(c == 0xc3);
+			case 0xc4:
+			case 0xc5:
+			case 0xc6:
+				return string(number(1 << (c - 0xc4)));
+			case 0xc7:
+			case 0xc8:
+			case 0xc9: {
+				uint64_t length = number(1 << (c - 0xc7));
+				number(1); // The extension's type.
+				return string(length);
+			}
+			case 0xca: {
+				uint32_t bits = (uint32_t)number(4);
+				float f;
+				memcpy(&f, &bits, sizeof(f));
+				return Variant((double)f);
+			}
+			case 0xcb: {
+				uint64_t bits = number(8);
+				double d;
+				memcpy(&d, &bits, sizeof(d));
+				return Variant(d);
+			}
+			case 0xcc:
+			case 0xcd:
+			case 0xce:
+			case 0xcf:
+				return Variant((int64_t)number(1 << (c - 0xcc)));
+			case 0xd0:
+				return Variant((int64_t)(int8_t)number(1));
+			case 0xd1:
+				return Variant((int64_t)(int16_t)number(2));
+			case 0xd2:
+				return Variant((int64_t)(int32_t)number(4));
+			case 0xd3:
+				return Variant((int64_t)number(8));
+			case 0xd4:
+			case 0xd5:
+			case 0xd6:
+			case 0xd7:
+			case 0xd8:
+				number(1);
+				return string((uint64_t)1 << (c - 0xd4));
+			case 0xd9:
+			case 0xda:
+			case 0xdb:
+				return string(number(1 << (c - 0xd9)));
+			case 0xdc:
+			case 0xdd:
+				return array(number(c == 0xdc ? 2 : 4), p_depth);
+			case 0xde:
+			case 0xdf:
+				return map(number(c == 0xde ? 2 : 4), p_depth);
+		}
+		failed = true; // 0xc1 is never used.
+		return Variant();
+	}
+};
+
+} // namespace
+
+Error msgpack_decode(const String &p_bytes, Variant &r_value) {
+	Decoder d = { (const unsigned char *)p_bytes.data(), p_bytes.size(), 0, false };
+	Variant v = d.value(0);
+	if (d.failed || d.pos != d.size) {
+		return ERR_PARSE_ERROR;
+	}
+	r_value = v;
+	return OK;
+}
+
+void MessagePack::_bind_methods() {
+	ClassDB::bind_static_method("MessagePack", D_METHOD("parse", "bytes"), &MessagePack::parse);
+	ClassDB::bind_static_method("MessagePack", D_METHOD("stringify", "value"), &MessagePack::stringify);
+}
+
+Variant MessagePack::parse(const String &p_bytes) {
+	Variant v;
+	return msgpack_decode(p_bytes, v) == OK ? v : Variant();
 }

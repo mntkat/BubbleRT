@@ -1,0 +1,791 @@
+// Scenes made of game objects with components, after Unity's and libsunaba's: a SceneRoot has
+// GameObjects, each with a parent, children and Behaviors. Transforms are components too.
+//
+// Members whose names start with _ are for the library's own classes.
+namespace BubbleRT.Scene;
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.IO;
+using BubbleRT.UI;
+
+// A component. Extend it and override the on... functions, then add it with
+// gameObject.addComponent(Spin). Its constructor, if it has one, takes no arguments.
+class Behavior {
+	var gameObject : GameObject;
+	// The class's name.
+	var name : String;
+
+	private var enabledSelf : Bool = true;
+	private var started : Bool;
+	private var entered : Bool;
+	private var ended : Bool;
+	// Enabled, on an active object of a running scene.
+	private var live : Bool;
+
+	get scene() : SceneRoot { return gameObject == null ? null : gameObject.scene; }
+	// The object's transforms, or null.
+	get transform() : SpatialTransform { return gameObject == null ? null : gameObject.transform; }
+	get transform2D() : CanvasTransform { return gameObject == null ? null : gameObject.transform2D; }
+
+	// A disabled component gets no onStart, updates or input, and draws nothing.
+	get enabled() : Bool { return enabledSelf; }
+	set enabled(value : Bool) {
+		enabledSelf = value;
+		_sync();
+	}
+
+	func isActiveAndEnabled() : Bool { return live; }
+
+	func addComponent<T : Behavior>(type : Class<T>) : T { return gameObject.addComponent(type); }
+	func getComponent<T : Behavior>(type : Class<T>) : T { return gameObject.getComponent(type); }
+	func removeComponent<T : Behavior>(type : Class<T>) : Void { gameObject.removeComponent(type); }
+
+	// Right after it is added, before its data is loaded.
+	func onInit() : Void { }
+	func onEnterTree() : Void { }
+	func onEnable() : Void { }
+	// Once, before the first update.
+	func onStart() : Void { }
+	// At a fixed rate: scene.physicsTicksPerSecond.
+	func onPhysicsUpdate(deltaTime : Float) : Void { }
+	func onUpdate(deltaTime : Float) : Void { }
+	// After every onUpdate, for a camera that follows something.
+	func onLateUpdate(deltaTime : Float) : Void { }
+	// Keys and mouse that no control used.
+	func onInput(event : InputEvent) : Void { }
+	func onDisable() : Void { }
+	func onExitTree() : Void { }
+	// When it is removed or its object destroyed.
+	func onEnd() : Void { }
+
+	// What a scene file keeps, as values JSON has: see setProperty.
+	func getData() : Dictionary<String, Any> { return {}; }
+	func setData(data : Dictionary<String, Any>) : Void { }
+
+	func setProperty(data : Dictionary<String, Any>, name : String, value : Any) : Void {
+		data[name] = DataUtils.isPlain(value) ? value : DataUtils.varToDict(value);
+	}
+
+	// The property, or `fallback` if the data has none.
+	func getProperty(data : Dictionary<String, Any>, name : String, ?fallback : Any) : Any {
+		var value : Any = data[name];
+		if (value == null) return fallback;
+		value = DataUtils.dictToVar(value);
+		return value == null ? fallback : value;
+	}
+
+	// For the library's own components, so that overriding an on... function cannot break them.
+	func _attach() : Void { }
+	func _detach() : Void { }
+
+	func _sync() : Void {
+		var now := enabledSelf && !ended && gameObject != null && gameObject.isRunning();
+		if (now == live) return;
+		live = now;
+		if (now) {
+			_attach();
+			onEnable();
+			if (live && !started) {
+				started = true;
+				onStart();
+			}
+		} else {
+			onDisable();
+			_detach();
+		}
+	}
+
+	func _enterTree() : Void {
+		if (entered || ended) return;
+		entered = true;
+		onEnterTree();
+	}
+
+	func _exitTree() : Void {
+		if (live) {
+			live = false;
+			onDisable();
+			_detach();
+		}
+		if (entered) {
+			entered = false;
+			onExitTree();
+		}
+	}
+
+	func _end() : Void {
+		if (ended) return;
+		_exitTree();
+		ended = true;
+		onEnd();
+	}
+}
+
+class GameObject {
+	var name : String;
+	// Hidden objects are left out of scene files.
+	var hidden : Bool;
+	// Changes whenever a component is added or removed.
+	var _version : Int;
+
+	private var parentObject : GameObject;
+	private var sceneRoot : SceneRoot;
+	private var activeFlag : Bool = true;
+	private var isFreed : Bool;
+	private var prefab : String = "";
+	private var spatial : SpatialTransform;
+	private var canvas : CanvasTransform;
+	// Adding appends to these; removing makes a new array, so a loop over the old one is safe.
+	private var components : Array<Behavior> = [];
+	private var children : Array<GameObject> = [];
+
+	constructor(name : String = "GameObject") {
+		this.name = name;
+	}
+
+	// True once destroyed.
+	get freed() : Bool { return isFreed; }
+	get scene() : SceneRoot { return sceneRoot; }
+	get transform() : SpatialTransform { return spatial; }
+	get transform2D() : CanvasTransform { return canvas; }
+
+	// The app's files, or the scene's own.
+	get io() : IoInterface {
+		return sceneRoot != null && sceneRoot.io != null ? sceneRoot.io : App.io;
+	}
+
+	// An inactive object, and all below it, is not updated or drawn.
+	get active() : Bool { return activeFlag; }
+	set active(value : Bool) {
+		if (value == activeFlag) return;
+		activeFlag = value;
+		_sync();
+	}
+
+	// Whether it and everything above it is active.
+	get activeInHierarchy() : Bool {
+		var o := this;
+		while (o != null) {
+			if (!o.active) return false;
+			o = o.parent;
+		}
+		return true;
+	}
+
+	func isRunning() : Bool { return !isFreed && sceneRoot != null && sceneRoot._running && activeInHierarchy; }
+
+	// null for an object at the top of a scene. Setting it to null puts it there.
+	get parent() : GameObject { return parentObject; }
+	set parent(value : GameObject) { setParent(value); }
+
+	// With keepGlobalTransform, the object stays where it is on the screen.
+	func setParent(value : GameObject, keepGlobalTransform : Bool = false) : Void {
+		if (value != null) value.addChild(this, keepGlobalTransform);
+		else if (parentObject != null) _moveTo(null, sceneRoot, keepGlobalTransform);
+	}
+
+	// A prefab's file: scene files keep this path instead of the children.
+	get prefabPath() : String { return prefab; }
+	set prefabPath(value : String) {
+		if (value != "" && (!value.contains("://") || !value.endsWith(".vpfb"))) {
+			throw new Error("Not a prefab path: " + value);
+		}
+		prefab = value;
+	}
+	func isPrefab() : Bool { return prefab != ""; }
+
+	// Components
+
+	func addComponent<T : Behavior>(type : Class<T>) : T {
+		if (isFreed) throw new Error("'" + name + "' has been destroyed");
+		var made := Types.create(type);
+		if (!(made is Behavior)) throw new Error(Types.nameOf(type) + " is not a Behavior");
+		var component : Behavior = made;
+		if (component is SpatialTransform || component is CanvasTransform) {
+			if (component is SpatialTransform ? spatial != null : canvas != null) {
+				throw new Error("'" + name + "' already has a " + Types.nameOf(type));
+			}
+			if (component is SpatialTransform) spatial = made;
+			else canvas = made;
+		}
+		component.gameObject = this;
+		component.name = Types.nameOf(type);
+		components.append(component);
+		_version++;
+		component.onInit();
+		if (component is SpatialTransform || component is CanvasTransform) {
+			foreach (var child in children) child._moved();
+		}
+		if (sceneRoot != null && sceneRoot._inTree) component._enterTree();
+		component._sync();
+		return made;
+	}
+
+	// The first component of a class or one that extends it, or null.
+	func getComponent<T : Behavior>(type : Class<T>) : T {
+		foreach (var c in components) {
+			if (Types.isA(c, type)) {
+				var found : Any = c;
+				return found;
+			}
+		}
+		return null;
+	}
+
+	func getComponents() : Array<Behavior> {
+		var out : Array<Behavior> = [];
+		foreach (var c in components) out.append(c);
+		return out;
+	}
+
+	// This object's or, depth first, one below it; inactive ones too.
+	func getComponentInChildren<T : Behavior>(type : Class<T>) : T {
+		var found := getComponent(type);
+		if (found != null) return found;
+		foreach (var child in children) {
+			found = child.getComponentInChildren(type);
+			if (found != null) return found;
+		}
+		return null;
+	}
+
+	func getComponentsInChildren<T : Behavior>(type : Class<T>) : Array<T> {
+		var out : Array<Any> = [];
+		_collect(type, out);
+		return out;
+	}
+
+	// This object's or the nearest one above.
+	func getComponentInParent<T : Behavior>(type : Class<T>) : T {
+		var o := this;
+		while (o != null) {
+			var found := o.getComponent(type);
+			if (found != null) return found;
+			o = o.parent;
+		}
+		return null;
+	}
+
+	// Removes every component of a class.
+	func removeComponent<T : Behavior>(type : Class<T>) : Void {
+		foreach (var c in getComponents()) {
+			if (Types.isA(c, type)) removeBehavior(c);
+		}
+	}
+
+	func removeBehavior(component : Behavior) : Void {
+		if (component.gameObject != this || !components.contains(component)) return;
+		component._end();
+		components = Types.without(components, component);
+		_version++;
+		if (component == spatial) spatial = null;
+		else if (component == canvas) canvas = null;
+		else return;
+		_moved();
+	}
+
+	// Children
+
+	func addChild(child : GameObject, keepGlobalTransform : Bool = false) : Void {
+		if (child == null || child.parent == this) return;
+		if (isFreed || child.freed) throw new Error("'" + (isFreed ? name : child.name) + "' has been destroyed");
+		if (child == this || child.isAncestorOf(this)) throw new Error("'" + child.name + "' cannot be put inside itself");
+		child._moveTo(this, sceneRoot, keepGlobalTransform);
+	}
+
+	// Takes a child out of the scene without destroying it.
+	func removeChild(child : GameObject) : Void {
+		if (child != null && child.parent == this) child._moveTo(null, null, false);
+	}
+
+	func hasChild(child : GameObject) : Bool { return child != null && child.parent == this; }
+	func getChildCount() : Int { return children.length; }
+
+	// null past either end.
+	func getChild(index : Int) : GameObject {
+		return index < 0 || index >= children.length ? null : children[index];
+	}
+
+	func getChildren() : Array<GameObject> {
+		var out : Array<GameObject> = [];
+		foreach (var child in children) out.append(child);
+		return out;
+	}
+
+	func isAncestorOf(other : GameObject) : Bool {
+		var o := other == null ? null : other.parent;
+		while (o != null) {
+			if (o == this) return true;
+			o = o.parent;
+		}
+		return false;
+	}
+
+	// The object at a path below this one, such as "Arm/Hand", or null.
+	func find(path : String) : GameObject { return Types.findPath(children, path); }
+
+	// Takes it out of the scene for good, with its children.
+	func destroy() : Void {
+		if (isFreed) return;
+		if (sceneRoot != null || parentObject != null) _moveTo(null, null, false);
+		isFreed = true;
+		foreach (var c in getComponents()) c._end();
+		foreach (var child in getChildren()) child.destroy();
+		components = [];
+		children = [];
+		spatial = null;
+		canvas = null;
+	}
+
+	func toString() : String { return "GameObject(" + name + ")"; }
+
+	// The library's side
+
+	func _collect(type : Any, out : Array<Any>) : Void {
+		foreach (var c in components) {
+			if (Types.isA(c, type)) out.append(c);
+		}
+		foreach (var child in children) child._collect(type, out);
+	}
+
+	func _link(child : GameObject) : Void { children.append(child); }
+	func _unlink(child : GameObject) : Void { children = Types.without(children, child); }
+
+	func _moveTo(newParent : GameObject, newScene : SceneRoot, keepGlobal : Bool) : Void {
+		var place := keepGlobal && spatial != null ? spatial.globalTransform : null;
+		var place2D := keepGlobal && canvas != null ? canvas.globalTransform : null;
+		var oldScene := sceneRoot;
+		if (oldScene != null && oldScene != newScene) {
+			_leave();
+			_setScene(null);
+		}
+		if (parentObject != null) parentObject._unlink(this);
+		else if (oldScene != null) oldScene._unlink(this);
+		parentObject = newParent;
+		if (newParent != null) newParent._link(this);
+		else if (newScene != null) newScene._link(this);
+		_moved();
+		if (place != null) spatial.globalTransform = place;
+		if (place2D != null) canvas.globalTransform = place2D;
+		if (newScene != null && oldScene != newScene) {
+			_setScene(newScene);
+			if (newScene._inTree) _enter();
+		}
+		_sync();
+	}
+
+	func _setScene(value : SceneRoot) : Void {
+		sceneRoot = value;
+		foreach (var child in children) child._setScene(value);
+	}
+
+	func _enter() : Void {
+		var list := components;
+		var n := list.length;
+		for (var i := 0; i < n; i++) list[i]._enterTree();
+		var below := children;
+		n = below.length;
+		for (var i := 0; i < n; i++) {
+			if (below[i].parent == this) below[i]._enter();
+		}
+	}
+
+	func _leave() : Void {
+		foreach (var c in getComponents()) c._exitTree();
+		foreach (var child in getChildren()) child._leave();
+	}
+
+	func _sync() : Void {
+		var list := components;
+		var n := list.length;
+		for (var i := 0; i < n; i++) list[i]._sync();
+		var below := children;
+		n = below.length;
+		for (var i := 0; i < n; i++) {
+			if (below[i].parent == this) below[i]._sync();
+		}
+	}
+
+	// The transforms from here down are out of date.
+	func _moved() : Void {
+		_moved3D();
+		_moved2D();
+	}
+
+	func _moved3D() : Void {
+		// What is below an outdated transform is outdated already.
+		if (spatial != null && !spatial._outdate()) return;
+		foreach (var child in children) child._moved3D();
+	}
+
+	func _moved2D() : Void {
+		if (canvas != null && !canvas._outdate()) return;
+		foreach (var child in children) child._moved2D();
+	}
+
+	// Calls one of the updates on every live component, parents first: 0 physics, 1 update,
+	// 2 late update.
+	func _update(which : Int, deltaTime : Float) : Void {
+		if (!activeFlag) return;
+		var list := components;
+		var n := list.length;
+		for (var i := 0; i < n; i++) {
+			var c := list[i];
+			if (!c.isActiveAndEnabled()) continue;
+			if (which == 1) c.onUpdate(deltaTime);
+			else if (which == 0) c.onPhysicsUpdate(deltaTime);
+			else c.onLateUpdate(deltaTime);
+		}
+		var below := children;
+		n = below.length;
+		for (var i := 0; i < n; i++) {
+			if (below[i].parent == this) below[i]._update(which, deltaTime);
+		}
+	}
+
+	func _input(event : InputEvent) : Void {
+		if (!activeFlag) return;
+		var list := components;
+		var n := list.length;
+		for (var i := 0; i < n; i++) {
+			if (list[i].isActiveAndEnabled()) list[i].onInput(event);
+		}
+		var below := children;
+		n = below.length;
+		for (var i := 0; i < n; i++) {
+			if (below[i].parent == this) below[i]._input(event);
+		}
+	}
+
+	// The components that draw, in the order of the tree.
+	func _collectVisuals(out3D : Array<Visual3D>, out2D : Array<Visual2D>) : Void {
+		if (!activeFlag) return;
+		foreach (var c in components) {
+			if (!c.isActiveAndEnabled()) continue;
+			var visual : Any = c;
+			if (c is Visual3D) out3D.append(visual);
+			else if (c is Visual2D) out2D.append(visual);
+		}
+		foreach (var child in children) child._collectVisuals(out3D, out2D);
+	}
+}
+
+// A scene: a node for a SceneTree, drawn under the user interface of the window it is in.
+//
+//   var tree := new SceneTree();
+//   var scene := new SceneRoot();
+//   scene.addGameObject(player);
+//   tree.root.addChild(scene);
+//   tree.run();
+class SceneRoot extends Node {
+	// Where the scene's files are, if not App.io.
+	var io : IoInterface;
+	// Stops the updates and input, but not the drawing.
+	var paused : Bool;
+	var physicsTicksPerSecond : Int = 60;
+	// In the tree, and started.
+	var _inTree : Bool;
+	var _running : Bool;
+	var _cameras : Array<Camera> = [];
+	var _cameras2D : Array<Camera2D> = [];
+	var _lights : Array<DirectionalLight> = [];
+	var _environments : Array<WorldEnvironment> = [];
+
+	private var objects : Array<GameObject> = [];
+	private var wasReady : Bool;
+	private var sinceTick : Float;
+	private var keys : Dictionary<Int, Bool> = {};
+	private var buttons : Dictionary<Int, Bool> = {};
+	private var currentCamera : Camera;
+	private var tree : SceneTree;
+	private var window : Window;
+	private var links : Array<Any> = [];
+
+	constructor(name : String = "SceneRoot") {
+		super();
+		this.name = name;
+		onTreeEntered(() => enterTree());
+		onReady(() => {
+			wasReady = true;
+			run();
+		});
+		onTreeExiting(() => exitTree());
+	}
+
+	// Objects
+
+	func addGameObject(object : GameObject) : Void {
+		if (object == null || (object.scene == this && object.parent == null)) return;
+		if (object.freed) throw new Error("'" + object.name + "' has been destroyed");
+		object._moveTo(null, this, false);
+	}
+
+	// Takes it out of the scene without destroying it.
+	func removeGameObject(object : GameObject) : Void {
+		if (hasGameObject(object)) object._moveTo(null, null, false);
+	}
+
+	// Whether it is at the top of this scene.
+	func hasGameObject(object : GameObject) : Bool {
+		return object != null && object.scene == this && object.parent == null;
+	}
+
+	func getGameObjectCount() : Int { return objects.length; }
+
+	func getGameObject(index : Int) : GameObject {
+		return index < 0 || index >= objects.length ? null : objects[index];
+	}
+
+	func getGameObjects() : Array<GameObject> {
+		var out : Array<GameObject> = [];
+		foreach (var o in objects) out.append(o);
+		return out;
+	}
+
+	// The object at a path such as "Player/Arm", or null.
+	func find(path : String) : GameObject { return Types.findPath(objects, path); }
+
+	// Every component of a class, or one that extends it, in the scene.
+	func getComponents<T : Behavior>(type : Class<T>) : Array<T> {
+		var out : Array<Any> = [];
+		foreach (var o in objects) o._collect(type, out);
+		return out;
+	}
+
+	// Destroys the objects, then frees the node.
+	func destroy() : Void {
+		foreach (var o in getGameObjects()) o.destroy();
+		if (isInsideTree()) queueFree();
+		else free();
+	}
+
+	// What it is seen through: the camera last made current, or else the first there is.
+	get camera() : Camera {
+		if (currentCamera != null) return currentCamera;
+		return _cameras.length > 0 ? _cameras[0] : null;
+	}
+
+	get camera2D() : Camera2D { return _cameras2D.length > 0 ? _cameras2D[0] : null; }
+
+	// The size of the window, or 1 by 1 without one.
+	get viewportSize() : Vector2 {
+		if (window == null) return new Vector2(1, 1);
+		var size := window.size;
+		return new Vector2(LuaMath.max(1, size.x), LuaMath.max(1, size.y));
+	}
+
+	// Input
+
+	// By Godot's key numbers: a letter's or digit's character code, or one of Key's.
+	func isKeyPressed(keycode : Int) : Bool { return keys[keycode] == true; }
+	// 1 left, 2 right, 3 middle.
+	func isMouseButtonPressed(button : Int) : Bool { return buttons[button] == true; }
+	func getMousePosition() : Vector2 { return window == null ? new Vector2() : window.getMousePosition(); }
+
+	// The library's side
+
+	func _link(object : GameObject) : Void { objects.append(object); }
+	func _unlink(object : GameObject) : Void { objects = Types.without(objects, object); }
+
+	func _addCamera(camera : Camera) : Void { _cameras.append(camera); }
+	func _removeCamera(camera : Camera) : Void {
+		_cameras = Types.without(_cameras, camera);
+		if (currentCamera == camera) currentCamera = null;
+	}
+	func _setCurrentCamera(camera : Camera) : Void { currentCamera = camera; }
+
+	func _collectVisuals(out3D : Array<Visual3D>, out2D : Array<Visual2D>) : Void {
+		foreach (var o in objects) o._collectVisuals(out3D, out2D);
+	}
+
+	private func listen(source : BaseObject, signal : String, handler : Any) : Void {
+		source.connect(signal, handler);
+		links.append([source, signal, handler]);
+	}
+
+	private func enterTree() : Void {
+		_inTree = true;
+		tree = getTree();
+		listen(tree, "process_frame", () => frame(tree.getProcessDeltaTime()));
+		var node := getParent();
+		while (node != null && !(node is Window)) node = node.getParent();
+		if (node != null) {
+			var found : Any = node;
+			window = found;
+			// The window asks for a background when it is transparent, and is then drawn each frame.
+			var scenes : Int = window.getMeta("scenes", 0);
+			window.setMeta("scenes", scenes + 1);
+			window.transparentBg = true;
+			listen(window, "draw_background", () => SceneRenderer.draw(this));
+			listen(window, "window_input", (event : Any) => input(BubbleRT.UI.UI.wrap(event)));
+			listen(window, "focus_exited", () => {
+				keys = {};
+				buttons = {};
+			});
+		}
+		var list := objects;
+		var n := list.length;
+		for (var i := 0; i < n; i++) {
+			if (list[i].scene == this) list[i]._enter();
+		}
+		if (wasReady) run();
+	}
+
+	private func run() : Void {
+		_running = true;
+		var list := objects;
+		var n := list.length;
+		for (var i := 0; i < n; i++) {
+			if (list[i].scene == this) list[i]._sync();
+		}
+	}
+
+	private func exitTree() : Void {
+		_running = false;
+		_inTree = false;
+		foreach (var o in getGameObjects()) o._leave();
+		foreach (var link : Any in links) {
+			var source : BaseObject = link[0];
+			if (!source.isNull()) source.native.getSignal(link[1]).disconnect(link[2]);
+		}
+		links = [];
+		if (window != null && !window.isNull()) {
+			var scenes : Int = window.getMeta("scenes", 1);
+			window.setMeta("scenes", scenes - 1);
+			if (scenes <= 1) window.transparentBg = false;
+		}
+		keys = {};
+		buttons = {};
+		tree = null;
+		window = null;
+	}
+
+	private func frame(deltaTime : Float) : Void {
+		if (paused || !_running) return;
+		// After a long stall, time is lost rather than caught up with.
+		var step := 1.0 / physicsTicksPerSecond;
+		sinceTick = LuaMath.min(sinceTick + deltaTime, step * 8);
+		while (sinceTick + 0.000001 >= step) {
+			sinceTick -= step;
+			update(0, step);
+		}
+		update(1, deltaTime);
+		update(2, deltaTime);
+	}
+
+	private func update(which : Int, deltaTime : Float) : Void {
+		var list := objects;
+		var n := list.length;
+		for (var i := 0; i < n; i++) {
+			if (list[i].scene == this && list[i].parent == null) list[i]._update(which, deltaTime);
+		}
+	}
+
+	private func input(event : InputEvent) : Void {
+		if (event is InputEventKey) keys[event.get("keycode")] = event.isPressed();
+		else if (event is InputEventMouseButton) buttons[event.get("button_index")] = event.isPressed();
+		if (paused || !_running) return;
+		var list := objects;
+		var n := list.length;
+		for (var i := 0; i < n; i++) {
+			if (list[i].scene == this && list[i].parent == null) list[i]._input(event);
+		}
+	}
+}
+
+// The keys that are not characters, for SceneRoot.isKeyPressed and InputEventKey.keycode.
+class Key {
+	static const SPACE := 32;
+	static const ESCAPE := 4194305;
+	static const TAB := 4194306;
+	static const BACKSPACE := 4194308;
+	static const ENTER := 4194309;
+	static const DELETE := 4194312;
+	static const HOME := 4194317;
+	static const END := 4194318;
+	static const LEFT := 4194319;
+	static const UP := 4194320;
+	static const RIGHT := 4194321;
+	static const DOWN := 4194322;
+	static const PAGEUP := 4194323;
+	static const PAGEDOWN := 4194324;
+	static const SHIFT := 4194325;
+	static const CTRL := 4194326;
+	static const ALT := 4194328;
+}
+
+// What the library does with classes at run time.
+class Types {
+	private static var runtime : Any = require("fizzle_runtime");
+	private static var globals : Any = require("_G");
+
+	static func create(type : Any) : Any { return type["new"](); }
+	static func isA(value : Any, type : Any) : Bool { return runtime["is"](value, type); }
+
+	// With its namespace.
+	static func nameOf(type : Any) : String {
+		return type["__name"] != null ? type["__name"] : type["__name__"];
+	}
+
+	static func classOf(value : Any) : Any {
+		return value["__class__"] != null ? value["__class__"] : globals["getmetatable"](value);
+	}
+
+	// The Behavior class with this full name, or null.
+	static func findBehavior(name : String) : Any {
+		var at : Any = globals;
+		foreach (var part in name.split(".")) {
+			if (globals["type"](at) != "table") return null;
+			at = globals["rawget"](at, part);
+		}
+		var c : Any = at;
+		while (globals["type"](c) == "table") {
+			if (c == Behavior) return at;
+			c = globals["rawget"](c, "__super");
+		}
+		return null;
+	}
+
+	static func without<T>(items : Array<T>, item : T) : Array<T> {
+		var out : Array<T> = [];
+		foreach (var i in items) {
+			if (i != item) out.append(i);
+		}
+		return out;
+	}
+
+	static func findPath(objects : Array<GameObject>, path : String) : GameObject {
+		var slash := path.indexOf("/");
+		var first := slash < 0 ? path : path.substring(0, slash);
+		foreach (var o in objects) {
+			if (o.name != first) continue;
+			if (slash < 0) return o;
+			var found := o.find(path.substring(slash + 1));
+			if (found != null) return found;
+		}
+		return null;
+	}
+
+	// Sorted by number, smallest first; equal ones keep their order.
+	static func sorted<T>(items : Array<T>, key : (T) -> Float) : Array<T> {
+		if (items.length < 2) return items;
+		var half := items.length / 2;
+		var left : Array<T> = [];
+		var right : Array<T> = [];
+		for (var i := 0; i < items.length; i++) {
+			if (i < half) left.append(items[i]);
+			else right.append(items[i]);
+		}
+		left = sorted(left, key);
+		right = sorted(right, key);
+		var out : Array<T> = [];
+		var a := 0;
+		var b := 0;
+		while (a < left.length || b < right.length) {
+			if (b >= right.length || (a < left.length && key(left[a]) <= key(right[b]))) out.append(left[a++]);
+			else out.append(right[b++]);
+		}
+		return out;
+	}
+}

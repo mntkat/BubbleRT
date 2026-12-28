@@ -45,6 +45,7 @@ public:
 	int get_width() const { return image.width; }
 	int get_height() const { return image.height; }
 	Vector2 get_size() const { return Vector2((float)image.width, (float)image.height); }
+	// The Renderer extension's texture, or NULL if it cannot be made.
 	Object *get_handle();
 	void draw(const Rect2 &p_rect, const Color &p_modulate = Color(1, 1, 1, 1));
 };

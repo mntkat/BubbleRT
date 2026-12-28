@@ -75,13 +75,18 @@ class IoInterface extends Reference {
 		handle.call("SaveBytes", args2(path, bytes));
 	}
 
-	// The file's JSON as fizzle values, or null.
+	// The file's JSON as fizzle values, or null. A build packs some JSON files (.vscn, .vpfb and
+	// such) as MessagePack, with .dat after the name: those are found by their own name.
 	func loadData(path : String) : Any {
 		var text := loadText(path);
-		if (text == null) {
+		if (text != null) {
+			return Json.parse(text);
+		}
+		var bytes := loadBytes(path + ".dat");
+		if (bytes == null) {
 			return null;
 		}
-		return Json.parse(text);
+		return Convert.toFizzle(NativeBase.callStatic("MessagePack", "parse", args1(bytes)));
 	}
 
 	func saveData(path : String, data : Any, indent : String = "  ") : Void {

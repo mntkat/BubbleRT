@@ -1,0 +1,13 @@
+{ "path": "", "classType": "sunaba.SceneFile", "sceneType": 0, "entities": [
+	{ "path": "", "classType": "sunaba.EntityData", "name": "Floor", "components": [
+		{ "type": "sunaba.spatial.SpatialTransform", "data": {
+			"position": { "type": 9, "value": [1.0, 2.5, -3.0] },
+			"rotation": { "type": 9, "value": [0.0, 1.5707963, 0.0] },
+			"scale": { "type": 9, "value": [2, 2, 2] } } },
+		{ "type": "sunaba.base3d.mesh.BoxMesh", "data": {
+			"size": { "type": 9, "value": [4, 1, 4] }, "subdivideDepth": 0, "material": { "type": 24, "value": {} } } },
+		{ "type": "sunaba.base3d.csg.Nothing", "data": {} }
+	], "children": [] },
+	{ "path": "app://Enemy.vpfb", "classType": "sunaba.PrefabPath", "name": "Boss", "components": [
+		{ "type": "Game.Health", "data": { "points": 99 } } ] }
+] }

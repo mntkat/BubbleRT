@@ -1,0 +1,377 @@
+// The scene library (bubblert://Scene.fz) in a window that is never opened. Reports back through
+// host.lua.
+#import "bubblert://Scene.fz"
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+using BubbleRT.Scene;
+
+namespace Game {
+	class Health extends Behavior {
+		var points : Int = 3;
+		func getData() : Dictionary<String, Any> { return { "points" : points }; }
+		func setData(data : Dictionary<String, Any>) : Void { points = getProperty(data, "points", points); }
+	}
+}
+using Game;
+
+var host := require("host");
+var problems : Array<String> = [];
+var calls : Array<String> = [];
+
+func expect(ok : Bool, what : String) {
+	if (!ok) problems.append(what);
+}
+
+func fails(what : () -> Void) : String {
+	try {
+		what();
+	} catch (e) {
+		return "" + e;
+	}
+	return "";
+}
+
+func logged() : String {
+	var out := calls.join(" ");
+	calls = [];
+	return out;
+}
+
+func near(a : Vector3, x : Float, y : Float, z : Float) : Bool {
+	return a.isEqualApprox(new Vector3(x, y, z));
+}
+
+func near2(a : Vector2, x : Float, y : Float) : Bool {
+	return LuaMath.abs(a.x - x) < 0.001 && LuaMath.abs(a.y - y) < 0.001;
+}
+
+class Probe extends Behavior {
+	func onInit() : Void { calls.append(gameObject.name + ".init"); }
+	func onEnterTree() : Void { calls.append(gameObject.name + ".enter"); }
+	func onEnable() : Void { calls.append(gameObject.name + ".enable"); }
+	func onStart() : Void { calls.append(gameObject.name + ".start"); }
+	func onUpdate(deltaTime : Float) : Void { calls.append(gameObject.name + ".update"); }
+	func onInput(event : InputEvent) : Void { calls.append(gameObject.name + ".input"); }
+	func onDisable() : Void { calls.append(gameObject.name + ".disable"); }
+	func onExitTree() : Void { calls.append(gameObject.name + ".exit"); }
+	func onEnd() : Void { calls.append(gameObject.name + ".end"); }
+}
+
+class Mover extends Behavior {
+	var ticks : Int;
+	func onPhysicsUpdate(deltaTime : Float) : Void {
+		ticks++;
+		transform.translate(new Vector3(deltaTime, 0, 0));
+	}
+}
+
+// Takes itself and the object after it away in the middle of a frame.
+class Bomb extends Behavior {
+	var target : GameObject;
+	func onUpdate(deltaTime : Float) : Void {
+		if (target != null) target.destroy();
+		gameObject.destroy();
+	}
+}
+
+var tree := new SceneTree();
+var window : Window = tree.root;
+window.headless = true;
+window.size = new Vector2i(400, 200);
+
+// The life of a component.
+var scene := new SceneRoot();
+var a := new GameObject("A");
+var b := new GameObject("B");
+a.addComponent(Probe);
+b.addComponent(Probe);
+a.addChild(b);
+scene.addGameObject(a);
+expect(logged() == "A.init B.init", "init");
+window.addChild(scene);
+tree.process(0.0);
+var life := logged();
+expect(life.startsWith("A.enter B.enter A.enable A.start B.enable B.start"), "enter: " + life);
+tree.process(0.01);
+expect(logged().endsWith("A.update B.update"), "update");
+b.active = false;
+expect(logged() == "B.disable" && !b.isRunning(), "inactive");
+tree.process(0.01);
+expect(logged() == "A.update", "an inactive object is updated");
+b.active = true;
+expect(logged() == "B.enable", "onStart only once");
+a.getComponent(Probe).enabled = false;
+tree.process(0.01);
+expect(logged() == "A.disable B.update", "disabled");
+a.getComponent(Probe).enabled = true;
+logged();
+var late := new GameObject("Late");
+late.active = false;
+late.addComponent(Probe);
+a.addChild(late);
+expect(logged() == "Late.init Late.enter", "an inactive object starts");
+late.active = true;
+expect(logged() == "Late.enable Late.start", "a late start");
+late.destroy();
+expect(logged() == "Late.disable Late.exit Late.end" && late.freed && a.getChildCount() == 1, "destroy");
+scene.paused = true;
+tree.process(0.01);
+expect(logged() == "", "paused");
+scene.paused = false;
+
+// Input.
+func press(key : Int, down : Bool) : Void {
+	var event := new InputEventKey();
+	event.keycode = key;
+	event.pressed = down;
+	window.pushInput(event);
+}
+press(Key.SPACE, true);
+expect(logged() == "A.input B.input" && scene.isKeyPressed(Key.SPACE), "input");
+press(Key.SPACE, false);
+expect(!scene.isKeyPressed(Key.SPACE), "a released key");
+logged();
+
+// The hierarchy.
+expect(scene.find("A/B") == b && a.find("B") == b && scene.find("B") == null && scene.find("A/C") == null, "find");
+expect(b.parent == a && a.isAncestorOf(b) && b.scene == scene && scene.hasGameObject(a) && !scene.hasGameObject(b), "parents");
+expect(fails(() => b.addChild(a)) != "" && fails(() => a.addChild(a)) != "", "a cycle");
+expect(a.getComponentInChildren(Probe) == a.getComponent(Probe) && a.getComponentsInChildren(Behavior).length == 2, "in children");
+expect(scene.getComponents(Probe).length == 2, "in the scene");
+b.parent = null;
+expect(scene.hasGameObject(b) && a.getChildCount() == 0 && logged() == "", "moving in a scene is not leaving it");
+a.addChild(b);
+a.removeChild(b);
+expect(b.scene == null && b.parent == null && logged() == "B.disable B.exit", "removeChild");
+a.addChild(b);
+expect(logged() == "B.enter B.enable", "back in the scene");
+a.destroy();
+expect(b.freed && scene.getGameObjectCount() == 0, "destroying the children");
+expect(fails(() => a.addComponent(Probe)) != "", "a destroyed object");
+logged();
+
+// Objects that go in the middle of a frame.
+var bomb := new GameObject("Bomb");
+var victim := new GameObject("Victim");
+victim.addComponent(Probe);
+var last := new GameObject("Last");
+last.addComponent(Probe);
+bomb.addComponent(Bomb).target = victim;
+scene.addGameObject(bomb);
+scene.addGameObject(victim);
+scene.addGameObject(last);
+logged();
+tree.process(0.001);
+expect(logged() == "Victim.disable Victim.exit Victim.end Last.update", "destroyed in a frame");
+last.destroy();
+
+// 3D transforms.
+var arm := new GameObject("Arm");
+var arm3D := arm.addComponent(SpatialTransform);
+var joint := new GameObject("Joint");
+var hand := new GameObject("Hand");
+var hand3D := hand.addComponent(SpatialTransform);
+arm.addChild(joint);
+joint.addChild(hand);
+scene.addGameObject(arm);
+hand3D.position = new Vector3(0, 0, -2);
+arm3D.position = new Vector3(1, 0, 0);
+expect(near(hand3D.globalPosition, 1, 0, -2), "global position " + hand3D.globalPosition);
+arm3D.rotationDegrees = new Vector3(0, 90, 0);
+expect(near(hand3D.globalPosition, -1, 0, 0), "turned " + hand3D.globalPosition);
+expect(near(arm3D.forward, -1, 0, 0), "forward " + arm3D.forward);
+arm3D.scale = new Vector3(2, 2, 2);
+expect(near(hand3D.globalPosition, -3, 0, 0), "scaled " + hand3D.globalPosition);
+expect(near(hand3D.toLocal(hand3D.toGlobal(new Vector3(1, 2, 3))), 1, 2, 3), "toLocal");
+hand3D.globalPosition = new Vector3(4, 5, 6);
+expect(near(hand3D.globalPosition, 4, 5, 6), "setting the global position");
+hand.setParent(null, true);
+expect(near(hand3D.position, 4, 5, 6) && near(hand3D.scale, 2, 2, 2), "keeping the global transform");
+arm.addChild(hand, true);
+expect(near(hand3D.globalPosition, 4, 5, 6) && near(hand3D.scale, 1, 1, 1), "and back");
+// A transform put between two others.
+arm3D.setIdentity();
+hand3D.setIdentity();
+joint.addChild(hand);
+expect(near(hand3D.globalPosition, 0, 0, 0), "identity");
+var joint3D := joint.addComponent(SpatialTransform);
+joint3D.position = new Vector3(0, 7, 0);
+expect(near(hand3D.globalPosition, 0, 7, 0), "a transform in between");
+joint.removeComponent(SpatialTransform);
+expect(near(hand3D.globalPosition, 0, 0, 0) && joint.transform == null, "and without it");
+expect(fails(() => arm.addComponent(SpatialTransform)) != "", "two transforms");
+foreach (var e : Vector3 in [new Vector3(0.3, -2, 1), new Vector3(-1.2, 3, -2.5), new Vector3(Angle.PI / 2, 0.7, 0), new Vector3(-Angle.PI / 2, 0.7, 0)]) {
+	var back := Basis.fromEuler(Basis.fromEuler(e).getEuler());
+	expect(back.isEqualApprox(Basis.fromEuler(e)), "Euler angles " + e);
+}
+var turned := Basis.fromEuler(new Vector3(0.3, -2, 1)).scaledLocal(new Vector3(2, 3, 4));
+expect(turned.multiply(turned.inverse()).isEqualApprox(new Basis()), "inverse");
+arm3D.lookAtFromPosition(new Vector3(0, 0, 5), new Vector3(5, 0, 5));
+expect(near(arm3D.forward, 1, 0, 0) && near(arm3D.up, 0, 1, 0), "lookAt");
+arm3D.lookAt(new Vector3(0, 9, 5));
+expect(near(arm3D.forward, 0, 1, 0), "looking straight up");
+arm3D.position.x = 100;
+expect(arm3D.position.x == 0, "positions are copies");
+arm3D.hide();
+expect(!hand3D.isVisibleInTree(), "hidden by a parent");
+arm.destroy();
+
+// The fixed rate.
+var ball := new GameObject("Ball");
+ball.addComponent(SpatialTransform);
+var mover := ball.addComponent(Mover);
+scene.addGameObject(ball);
+tree.process(0.0);
+var before := mover.ticks;
+for (var i := 0; i < 10; i++) tree.process(0.05);
+expect(mover.ticks - before >= 29 && mover.ticks - before <= 31, "ticks " + (mover.ticks - before));
+before = mover.ticks;
+tree.process(10.0);
+expect(mover.ticks - before == 8, "ticks after a stall " + (mover.ticks - before));
+
+// 2D transforms and cameras.
+var ship := new GameObject("Ship");
+var ship2D := ship.addComponent(CanvasTransform);
+var gun := new GameObject("Gun");
+var gun2D := gun.addComponent(CanvasTransform);
+ship.addChild(gun);
+scene.addGameObject(ship);
+ship2D.position = new Vector2(100, 50);
+ship2D.rotationDegrees = 90;
+ship2D.scale = new Vector2(2, 1);
+gun2D.position = new Vector2(10, 0);
+expect(near2(gun2D.globalPosition, 100, 70), "2D " + gun2D.globalPosition);
+ship2D.scale = new Vector2(1, 1);
+ship2D.lookAt(new Vector2(0, 50));
+expect(near2(gun2D.globalPosition, 90, 50), "2D lookAt " + gun2D.globalPosition);
+var part := Transform2D.fromParts(new Vector2(1, 2), 0.5, new Vector2(2, -3), 0.2);
+expect(LuaMath.abs(part.getRotation() - 0.5) < 0.001 && near2(part.getScale(), 2, -3) && LuaMath.abs(part.getSkew() - 0.2) < 0.001, "2D parts");
+var camera2D := gun.addComponent(Camera2D);
+camera2D.zoom = new Vector2(2, 2);
+expect(scene.camera2D == camera2D && near2(camera2D.getCanvasTransform().xform(new Vector2(90, 50)), 200, 100), "Camera2D");
+expect(near2(camera2D.toScene(new Vector2(202, 100)), 91, 50), "Camera2D.toScene");
+var sprite := ship.addComponent(Sprite2D);
+sprite.texture = DataUtils.loadTexture("app://dot.png");
+sprite.hframes = 3;
+sprite.frame = 1;
+expect(sprite.getSource().position.x == 1 && sprite.getSource().size.x == 1 && sprite.getRect().position.x == -0.5, "sprite frames");
+
+// 3D cameras.
+var eye := new GameObject("Eye");
+eye.addComponent(SpatialTransform).position = new Vector3(0, 0, 10);
+var camera := eye.addComponent(Camera);
+var other := new GameObject("Other");
+var otherCamera := other.addComponent(Camera);
+scene.addGameObject(eye);
+scene.addGameObject(other);
+expect(scene.camera == camera && camera.current && !otherCamera.current, "the first camera");
+otherCamera.makeCurrent();
+expect(scene.camera == otherCamera && !camera.current, "makeCurrent");
+other.active = false;
+expect(scene.camera == camera, "an inactive camera");
+camera.fov = 90;
+expect(near(camera.projectRayNormal(new Vector2(200, 100)), 0, 0, -1), "the middle ray");
+expect(near2(camera.unprojectPosition(new Vector3(10, 10, 0)), 300, 0), "unproject " + camera.unprojectPosition(new Vector3(10, 10, 0)));
+var ray := camera.projectRayNormal(new Vector2(300, 0));
+expect(near(ray.scaled(10 / -ray.z).add(camera.projectRayOrigin(new Vector2(300, 0))), 10, 10, 0), "a ray");
+camera.projection = Camera.PROJECTION_ORTHOGONAL;
+camera.size = 4;
+expect(near2(camera.unprojectPosition(new Vector3(2, 0, 0)), 300, 100), "orthogonal");
+
+// User interface over the scene.
+var hud := new GameObject("Hud");
+var document := hud.addComponent(UiDocument);
+document.path = "app://Hud.bxml";
+scene.addGameObject(hud);
+tree.process(0.0);
+expect(document.widget.isInsideTree() && document.widget.size.x == 400, "UiDocument");
+var clicked := false;
+var okButton : Button = document.widget.find("ok");
+okButton.onPressed(() => { clicked = true; });
+foreach (var down : Bool in [true, false]) {
+	var click := new InputEventMouseButton();
+	click.position = okButton.getGlobalRect().getCenter();
+	click.buttonIndex = 1;
+	click.pressed = down;
+	window.pushInput(click);
+}
+expect(clicked && !scene.isMouseButtonPressed(1), "a click on the interface");
+hud.active = false;
+expect(!document.widget.visible, "hidden with its object");
+hud.active = true;
+scene.removeGameObject(hud);
+expect(!document.widget.isInsideTree() && !document.widget.isNull(), "a UiDocument out of the scene");
+scene.addGameObject(hud);
+expect(document.widget.isInsideTree(), "a UiDocument back in the scene");
+
+// Scene files.
+var level := new SceneFile("app://Level.vscn").instance();
+var floorObject := level.find("Floor");
+expect(near(floorObject.transform.position, 1, 2.5, -3) && near(floorObject.transform.scale, 2, 2, 2), "a loaded transform");
+expect(near(floorObject.transform.rotationDegrees, 0, 90, 0), "a loaded rotation");
+expect(near(floorObject.getComponent(PrimitiveMesh).getMesh().offset.basis.x, 4, 0, 0), "a loaded mesh");
+expect(floorObject.getComponents().length == 2, "an unknown component is left out");
+var boss := level.find("Boss");
+expect(boss.isPrefab() && boss.getComponent(Health).points == 99 && boss.find("Head") != null, "a prefab in a scene");
+expect(near(boss.transform.position, 5, 0, 0) && boss.getComponents().length == 2, "a prefab's own data");
+expect(fails(() => new Prefab("app://Loop.vpfb").instance()).contains("contains itself"), "a prefab in itself");
+expect(fails(() => new SceneFile("app://Nope.vscn")).contains("Nope.vscn"), "a missing scene");
+boss.getComponent(Health).points = 7;
+boss.active = false;
+floorObject.getComponent(PrimitiveMesh).enabled = false;
+var unseen := new GameObject("Unseen");
+unseen.hidden = true;
+level.addGameObject(unseen);
+var pieces := new GameObject("Pieces");
+pieces.addComponent(MeshDisplay).material = new StandardMaterial3D(new Color(1, 0, 0, 0.5), DataUtils.loadTexture("app://dot.png"));
+pieces.addComponent(DirectionalLight).lightColor = new Color(0, 1, 0);
+pieces.addComponent(Camera2D).zoom = new Vector2(3, 4);
+floorObject.addChild(pieces);
+SceneFile.create(level).save("user://saved.vscn");
+var again := new SceneFile("user://saved.vscn").instance();
+expect(again.getGameObjectCount() == 2 && again.find("Unseen") == null, "saved objects");
+expect(near(again.find("Floor").transform.position, 1, 2.5, -3) && !again.find("Floor").getComponent(BoxMesh).enabled, "a saved object");
+expect(again.find("Boss").getComponent(Health).points == 7 && !again.find("Boss").active && again.find("Boss/Head") != null, "a saved prefab");
+var saved := again.find("Floor/Pieces");
+var material := saved.getComponent(MeshDisplay).material;
+expect(LuaMath.abs(material.albedoColor.a - 0.5) < 0.01 && material.albedoColor.g == 0.0 && material.albedoTexture.getWidth() == 3, "a saved material");
+expect(saved.getComponent(DirectionalLight).lightColor.g == 1.0 && saved.getComponent(Camera2D).zoom.y == 4.0, "saved properties");
+var crate := new GameObject("Crate");
+crate.addComponent(Health).points = 5;
+crate.addChild(new GameObject("Lid"));
+Prefab.create(crate, "user://Crate.vpfb").save();
+var copy := new Prefab("user://Crate.vpfb").instance();
+expect(copy.isPrefab() && copy != crate && copy.getComponent(Health).points == 5 && copy.getChildCount() == 1, "a saved prefab file");
+foreach (var value : Any in [new Vector2i(1, 2), new Rect2(1, 2, 3, 4), new Vector3(1, 2, 3), "text", 2.5, true]) {
+	var there : Any = DataUtils.dictToVar(Json.parse(Json.stringify(DataUtils.varToDict(value))));
+	expect("" + there == "" + value, "keeping " + value);
+}
+var nested : Any = DataUtils.dictToVar(DataUtils.varToDict([1, { "at" : new Vector3(1, 2, 3) }]));
+expect(nested[1]["at"].z == 3, "keeping arrays and dictionaries");
+
+// Leaving the tree and coming back.
+logged();
+var probe := new GameObject("P");
+probe.addComponent(Probe);
+scene.addGameObject(probe);
+logged();
+window.removeChild(scene);
+expect(logged() == "P.disable P.exit" && !window.transparentBg, "leaving");
+tree.process(0.01);
+expect(logged() == "", "a scene that left is updated");
+window.addChild(scene);
+tree.process(0.01);
+expect(logged() == "P.enter P.enable P.update" && window.transparentBg, "coming back");
+expect(document.widget.isInsideTree(), "the interface came back");
+scene.destroy();
+tree.process(0.01);
+expect(logged() == "P.disable P.exit P.end" && scene.isNull() && !window.transparentBg, "destroying the scene");
+
+if (problems.length == 0) {
+	host.done("ok");
+} else {
+	print("problems: " + problems.join(", "));
+	host.done("wrong: " + problems.join(", "));
+}

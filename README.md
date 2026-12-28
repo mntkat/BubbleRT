@@ -497,11 +497,12 @@ r("close_window")
 - **Modes.** `begin_2d()` is the default. It draws in pixels from the top-left corner, with no
   depth test and no lighting. `begin_3d(fov = 60, near = 0.1, far = 1000)` gives a perspective
   camera with depth testing, aimed with
-  `look_at(eye_x, eye_y, eye_z, target_x, target_y, target_z, up = 0, 1, 0)`. Both reset the
+  `look_at(eye_x, eye_y, eye_z, target_x, target_y, target_z, up = 0, 1, 0)`, and
+  `begin_3d_ortho(height, near = 0.1, far = 1000)` one without perspective. All reset the
   transform.
 - **Transforms.** `push_transform`, `pop_transform` (32 levels), `identity`,
-  `translate(x, y, z = 0)`, `rotate(degrees, x = 0, y = 0, z = 1)` and
-  `scale(x, y, z = 1)` apply to everything drawn after them, in both modes.
+  `translate(x, y, z = 0)`, `rotate(degrees, x = 0, y = 0, z = 1)`,
+  `scale(x, y, z = 1)` and `multiply_transform` (12 numbers: the X, Y and Z axes and the origin) apply to everything drawn after them, in both modes.
 - **Drawing.**
   - `clear(rgb)` clears color and depth; `clear_depth()` clears depth only.
   - `fill_rect`, `fill_triangle`, `draw_line` and `draw_line_3d` take an `0xRRGGBB` color and
@@ -683,11 +684,12 @@ other `BaseObject`s):
 - `Core/Types.fz`: `VariantType` (Godot 4 numbering) and `ErrorCode` constants.
 - `IO/IoInterface.fz`: libsunaba's IO API in camelCase over the engine's IoInterface classes:
   - `loadText` (null when missing), `saveText`, `loadBytes`, `saveBytes`.
-  - `loadData` and `saveData` (JSON).
+  - `loadData` and `saveData` (JSON; `loadData` also finds the files that a build packed as MessagePack).
   - `getFileList` and `getFileListAll` (`Array<String>`), `fileExists`, `deleteFile`,
     `moveFile`, and the directory methods.
   - `pathUrl`, `request`.
   - `IoManager` adds `register`, `registerPath`, `getPathUrls` and `getIoInterface`.
+- `Core/Math3D.fz`: `Vector3`, `Basis`, `Transform3D` and `Transform2D`, after Godot's.
 - `Renderer.fz`: the renderer extension (see above). `SDL12.fz`: the SDL 1.2 extension.
 - `App.fz`: `App.io` (the app's IoManager), `App.name`, `App.type`, `App.args`.
 - `Core/Native.fz`: the raw Lua bindings (`Variant`, `ArrayList`, `NativeDictionary`, `Callable`,
@@ -856,12 +858,104 @@ files from Godot load too, as far as their resources are ones BubbleRT has.
 
 `tools\import_theme.py` copies the themes from Sunaba again.
 
+## Scenes
+
+`bubblert://Scene.fz` adds a scene graph in the manner of Unity's, with libsunaba's components. A `SceneRoot` has
+game objects, a `GameObject` has a name, children and components, and a component is a class that extends
+`Behavior`. The [Renderer extension](#renderer-extension) draws the scene, under the user interface of the window it is in.
+
+```
+#import "bubblert://Scene.fz"
+
+using BubbleRT.Core;
+using BubbleRT.UI;
+using BubbleRT.Scene;
+
+class Spinner extends Behavior {
+	var speed : Float = 90.0;
+	func onUpdate(deltaTime : Float) : Void { transform.rotateY(Angle.toRadians(speed * deltaTime)); }
+}
+
+var scene := new SceneRoot();
+var eye := new GameObject("Eye");
+eye.addComponent(SpatialTransform).position = new Vector3(0, 1, 4);
+eye.addComponent(Camera);
+scene.addGameObject(eye);
+
+var box := new GameObject("Box");
+box.addComponent(SpatialTransform);
+box.addComponent(BoxMesh);
+box.addComponent(MeshDisplay).material.albedoColor = new Color(1, 0.5, 0);
+box.addComponent(Spinner).speed = 45;
+scene.addGameObject(box);
+
+var sun := new GameObject("Sun");
+sun.addComponent(SpatialTransform).rotationDegrees = new Vector3(-50, 30, 0);
+sun.addComponent(DirectionalLight);
+scene.addGameObject(sun);
+
+var tree := new SceneTree();
+tree.root.addChild(scene);
+tree.run();
+```
+
+- **Game objects.** `addComponent(Type)`, `getComponent(Type)` (which finds subclasses too),
+  `getComponentInChildren`, `getComponentInParent`, `removeComponent`, `addChild`, `setParent(parent, keepGlobalTransform)`,
+  `find("Arm/Hand")` and `destroy()`. An object with `active` off is out of the scene, with all that is in it;
+  `enabled` does the same to one component.
+- **Behaviors.** Override `onInit` (when it is added), `onEnterTree`, `onEnable`, `onStart` (once, when it is first
+  live), `onPhysicsUpdate` (`scene.physicsTicksPerSecond` times a second, 60 by default), `onUpdate`, `onLateUpdate`, `onInput`,
+  `onDisable`, `onExitTree` and `onEnd`. They have `gameObject`, `scene`, `transform` and `transform2D`.
+- **Input.** `onInput` gets what the user interface did not use. `scene.isKeyPressed(Key.LEFT)`,
+  `scene.isMouseButtonPressed(1)` and `scene.getMousePosition()` say how things are now.
+
+| Component | libsunaba's | |
+|---|---|---|
+| `SpatialTransform` | `Entity3D` | Where an object is in 3D: `position`, `rotation` (radians) and `scale`, relative to the objects above, and `globalPosition` and so on. Y is up and -Z is forward |
+| `Camera` | the same | `fov` or, without perspective, `size`; `projectRayNormal(point)` and `unprojectPosition(point)` |
+| `MeshDisplay` | the same | Draws its `mesh`, or the one of a `BoxMesh`, `SphereMesh`, `PlaneMesh` or `QuadMesh` on the object, with a `StandardMaterial3D` |
+| `DirectionalLight`, `WorldEnvironment` | the same | The light, and the background and ambient light |
+| `CanvasTransform` | `Entity2D` | Where an object is in 2D, in pixels from the top left |
+| `Sprite2D`, `Camera2D` | the same | A picture or a frame of a sheet, and what the window shows. `zIndex` is the order |
+| `UiDocument` | the same | A BXML file or `Widget` over the scene |
+| `AudioSource` | the same | A PCM WAV file, played by SDL. Call `SDL12.openAudio()` first |
+
+Positions, rotations and transforms are given out as copies: write `transform.position = p`, as setting
+`transform.position.x` changes only the copy. For drawing of your own, extend `Visual3D` or `Visual2D` and call `Renderer` in `draw()`.
+
+### Scene files
+
+`new SceneFile("app://Level.vscn").instance()` makes a scene of a file, and
+`new Prefab("app://Coin.vpfb").instance()` a game object. `SceneFile.create(scene).save(path)` and
+`Prefab.create(object, path).save()` write them. They are libsunaba's formats, in JSON (which a build packs
+as MessagePack). A scene keeps a prefab as its path and what its own components have changed.
+
+A behavior is saved by the full name of its class, with what `getData()` returns, and `setData(data)` gets that back.
+`setProperty` and `getProperty` help with vectors, colors and such:
+
+```
+func getData() : Dictionary<String, Any> {
+	var data := super.getData();
+	setProperty(data, "target", target);
+	return data;
+}
+func setData(data : Dictionary<String, Any>) : Void { target = getProperty(data, "target", target); }
+```
+
+Components that are not here are left out, with a message. The [Coin Garden](samples/coin_garden/assets/Main.fz) sample
+is a small game with a scene file, a prefab, a HUD and sound:
+
+```powershell
+.\build\BubbleRT.exe build samples\coin_garden\coin_garden.fzproj
+.\build\BubbleRT.exe run samples\coin_garden\bin\coin_garden.fzx
+```
+
 ## Tests
 
 `tests/test_main.cpp` covers the core, the packaging code and the IoInterface classes. It also runs
 `tests/lua/*.lua` against the bindings, then builds and runs the sample projects in
 `tests/projects`: a Lua app, which uses `__ioManager` with a library (`hello_lib.fzl`) and
-`user://`, a fizzle app on the core library, and one on the UI library. `tests/lua/test_ui.lua` checks
+`user://`, a fizzle app on the core library, one on the UI library, and one on the scene library. `tests/lua/test_ui.lua` checks
 layout, input, editing, menus and BXML in a window that is never opened.
 
 The native extension tests load the sample extension as an installed one
@@ -874,7 +968,7 @@ extension. Without the DLLs, these tests are skipped.
 drivers to exercise the installed extension without opening a window or a sound device. It then
 runs `tests/extensions/renderer.lua`, which draws on every backend in hidden windows and checks
 the pixels: edges, text, blending, texture orientation, transforms, depth, lighting and culling. Backends
-that cannot start on the machine are skipped, but at least one must run.
+that cannot start on the machine are skipped, but at least one must run. `tests/extensions/scene` does the same with scenes.
 
 `build_web.py test` runs the core and SDL tests as WebAssembly in the Node that comes with Emscripten. The others
 need a browser: after `python build_web.py serve`, open `http://localhost:8080/?app=tests/renderer.lua`, then
@@ -883,6 +977,7 @@ passed.
 
 ## Not done yet
 
+- Scenes have one light, and no physics, animation, quaternions, model files or sound that depends on where it is.
 - Packages do not record the libraries they need: `"libraries"` is used at build time only,
   and running an app mounts the installed and `--lib` libraries.
 - Script classes (`NativeObject.new` with a script type other than 0) and Sunaba's other API

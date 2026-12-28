@@ -1,0 +1,161 @@
+// A small game made of game objects and components. Garden.vscn is the scene, and Coin.vpfb the
+// prefab that the Game component puts in it.
+//
+//   arrow keys or WASD    move; walk into the coins
+//   escape                quit
+//
+// Run with `-- --backend gl11` for one backend, and `-- --demo` to play and quit by itself.
+#import "bubblert://Scene.fz"
+
+namespace Garden;
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+using BubbleRT.Scene;
+
+class Player extends Behavior {
+	var speed : Float = 5.0;
+	// The way to go, instead of asking the keys.
+	var steer : Vector3;
+	private var body : SpatialTransform;
+
+	func onStart() : Void { body = gameObject.find("Body").transform; }
+
+	private func held(key : Int, letter : Int) : Float {
+		return scene.isKeyPressed(key) || scene.isKeyPressed(letter) ? 1.0 : 0.0;
+	}
+
+	func onUpdate(deltaTime : Float) : Void {
+		var way := steer;
+		if (way == null) {
+			way = new Vector3(held(Key.RIGHT, 68) - held(Key.LEFT, 65), 0, held(Key.DOWN, 83) - held(Key.UP, 87));
+		}
+		if (way.length() < 0.01) return;
+		way = way.normalized();
+		var at := transform.position.add(way.scaled(speed * deltaTime));
+		at.x = LuaMath.max(-7.5, LuaMath.min(7.5, at.x));
+		at.z = LuaMath.max(-7.5, LuaMath.min(7.5, at.z));
+		transform.position = at;
+		// The body turns to where it goes, and the player's own transform stays straight.
+		body.lookAt(body.globalPosition.add(way));
+	}
+
+	func getData() : Dictionary<String, Any> { return { "speed" : speed }; }
+	func setData(data : Dictionary<String, Any>) : Void { speed = getProperty(data, "speed", speed); }
+}
+
+// Keeps its distance from another object.
+class Follow extends Behavior {
+	var target : String = "";
+	private var object : GameObject;
+	private var away : Vector3;
+
+	func onStart() : Void {
+		object = scene.find(target);
+		away = transform.globalPosition.subtract(object.transform.globalPosition);
+	}
+
+	// After everything has moved.
+	func onLateUpdate(deltaTime : Float) : Void {
+		var at := object.transform.globalPosition;
+		transform.lookAtFromPosition(at.add(away), at);
+	}
+
+	func getData() : Dictionary<String, Any> { return { "target" : target }; }
+	func setData(data : Dictionary<String, Any>) : Void { target = getProperty(data, "target", target); }
+}
+
+class Coin extends Behavior {
+	// Degrees a second.
+	var speed : Float = 90.0;
+
+	func onUpdate(deltaTime : Float) : Void {
+		transform.rotateY(Angle.toRadians(speed * deltaTime));
+		var player := scene.find("Player").transform;
+		if (player.globalPosition.distanceTo(transform.globalPosition) > 0.9) return;
+		scene.find("Game").getComponent(Game).collect();
+		gameObject.destroy();
+	}
+
+	func getData() : Dictionary<String, Any> { return { "speed" : speed }; }
+	func setData(data : Dictionary<String, Any>) : Void { speed = getProperty(data, "speed", speed); }
+}
+
+class Game extends Behavior {
+	var coins : Int = 10;
+	var collected : Int;
+
+	func onStart() : Void {
+		var prefab := new Prefab("app://Coin.vpfb", scene.io);
+		for (var i := 0; i < coins; i++) {
+			var coin := prefab.instance();
+			coin.name = "Coin" + i;
+			// A spiral around the player.
+			var angle := i * 2.4;
+			var far := 2.0 + i * 5.0 / coins;
+			coin.transform.position = new Vector3(LuaMath.cos(angle) * far, 0.6, LuaMath.sin(angle) * far);
+			gameObject.addChild(coin);
+		}
+		show();
+	}
+
+	func collect() : Void {
+		collected++;
+		getComponent(AudioSource).play();
+		show();
+	}
+
+	private func show() : Void {
+		var label : Label = getComponent(UiDocument).widget.find("score");
+		label.text = collected < coins ? "Coins: " + collected + " of " + coins : "You have them all!";
+	}
+
+	func onInput(event : InputEvent) : Void {
+		if (scene.isKeyPressed(Key.ESCAPE)) scene.getTree().quit();
+	}
+
+	func getData() : Dictionary<String, Any> { return { "coins" : coins }; }
+	func setData(data : Dictionary<String, Any>) : Void { coins = getProperty(data, "coins", coins); }
+}
+
+// Plays the game: goes to the nearest coin.
+class Demo extends Behavior {
+	func onUpdate(deltaTime : Float) : Void {
+		var player := getComponent(Player);
+		var nearest : Vector3 = null;
+		foreach (var coin in scene.getComponents(Coin)) {
+			var way := coin.transform.globalPosition.subtract(transform.globalPosition);
+			way.y = 0;
+			if (nearest == null || way.length() < nearest.length()) nearest = way;
+		}
+		player.steer = nearest == null ? new Vector3() : nearest;
+	}
+}
+
+func option(name : String, fallback : String) : String {
+	var at := App.args.indexOf(name);
+	return at >= 0 && at + 1 < App.args.length ? App.args[at + 1] : fallback;
+}
+
+var demo := App.args.contains("--demo");
+SDL12.openAudio();
+var tree := new SceneTree();
+tree.root.title = "Coin Garden";
+tree.root.size = new Vector2i(800, 500);
+tree.root.renderingBackend = option("--backend", "");
+var garden := new SceneFile("app://Garden.vscn").instance();
+tree.root.addChild(garden);
+if (demo) {
+	garden.find("Player").addComponent(Demo);
+	tree.root.hidden = App.args.contains("--hidden");
+	var game := garden.find("Game").getComponent(Game);
+	for (var i := 0; i < 1200 && game.collected < game.coins; i++) {
+		tree.process(1.0 / 60);
+		if (!tree.root.hidden) Renderer.delay(16);
+	}
+	if (game.collected < game.coins) throw new Error("Only " + game.collected + " coins were found");
+	print("coin_garden: " + game.collected + " coins");
+} else {
+	tree.run();
+}

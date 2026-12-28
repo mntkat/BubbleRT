@@ -135,6 +135,10 @@ if /i "%1"=="test" (
 	if errorlevel 1 exit /b 1
 	"%OUT%\BubbleRT.exe" "%ROOT%tests\extensions\ui_windows.lua"
 	if errorlevel 1 exit /b 1
+	"%OUT%\BubbleRT.exe" build "%ROOT%tests\extensions\scene\scene.fzproj" -o "%OUT%\test-output\scene.fzx" >nul
+	if errorlevel 1 exit /b 1
+	"%OUT%\BubbleRT.exe" run "%OUT%\test-output\scene.fzx"
+	if errorlevel 1 exit /b 1
 	rem The browser plugin's side of an app, without a browser. The app is given a file and a folder that
 	rem it must not get at. AppContainers, which it needs, came with Windows 8.
 	if exist "%OBJ%\npapi\test_player.exe" for %%t in (sandbox input) do (
