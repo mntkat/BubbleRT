@@ -92,5 +92,10 @@ int rd_sys_is_dark(void);
 double rd_sys_ticks(void); /* milliseconds since the first call */
 void rd_sys_sleep(int milliseconds);
 void rd_sys_shutdown(void);
+/* Whether the app is shown inside another program, as in a web page. It then has the main window
+ * only, which the program gives its size if it is resizable. */
+int rd_sys_embedded(void);
+/* Before an embedded window presents: hands its frame to the program. read is the backend's. */
+void rd_sys_show_frame(const Win *w, int (*read)(int x, int y, int w, int h, unsigned char *rgb));
 
 #endif

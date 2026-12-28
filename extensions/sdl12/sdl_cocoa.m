@@ -14,6 +14,8 @@
 #import <QuartzCore/QuartzCore.h>
 #define COCOA_APP_DELEGATE SdlAppDelegate
 #import "../macos/cocoa_app.h"
+#define COCOA_EMBED_EVENT SdlEmbedEvent
+#import "../macos/cocoa_embed.h"
 
 @interface SdlView : NSView
 @end
@@ -177,7 +179,7 @@ static void send_key(Uint8 state, NSEvent *event) {
 }
 - (void)mouseEntered:(NSEvent *)event {
 	inside = YES;
-	[cursor set];
+	if (!embed_active()) [cursor set];
 	SDL_PrivateAppActive(1, SDL_APPMOUSEFOCUS);
 	[self motion:event];
 }
@@ -327,7 +329,7 @@ static SDL_Surface *set_video_mode(SDL_VideoDevice *device, SDL_Surface *current
 			window.releasedWhenClosed = NO;
 			window.restorable = NO;
 			window.colorSpace = NSColorSpace.sRGBColorSpace;
-			window.delegate = delegate;
+			if (!embed_active()) window.delegate = delegate;
 			view = [[SdlView alloc] initWithFrame:rect];
 			view.wantsLayer = YES;
 			view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
@@ -345,8 +347,10 @@ static SDL_Surface *set_video_mode(SDL_VideoDevice *device, SDL_Surface *current
 		}
 		if (!(flags & SDL_RESIZABLE)) window.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
 		set_caption(device, device->wm_title, NULL);
-		cocoa_app_activate();
-		[window makeKeyAndOrderFront:nil];
+		if (!embed_active()) {
+			cocoa_app_activate();
+			[window makeKeyAndOrderFront:nil];
+		}
 		SDL_PrivateAppActive(1, SDL_APPACTIVE);
 		return current;
 	}
@@ -360,6 +364,18 @@ static void update_rects(SDL_VideoDevice *device, int count, SDL_Rect *rects) {
 		CGDataProviderRef provider;
 		CGImageRef image;
 		if (!view || !screen || !screen->pixels) return;
+		if (embed_active()) {
+			int slot, y;
+			unsigned char *out = embed_begin_frame(screen->w, screen->h, &slot);
+			if (!out) return;
+			for (y = 0; y < screen->h; ++y) {
+				memcpy(out + (size_t)y * screen->w * 4, (const char *)screen->pixels + (size_t)y * screen->pitch,
+						(size_t)screen->w * 4);
+			}
+			__sync_synchronize();
+			embed_send(EMBED_FRAME, slot, screen->w, screen->h, screen->w, screen->h);
+			return;
+		}
 		/* Copied: the script draws the next frame while this one shows. */
 		data = CFDataCreate(NULL, (const UInt8 *)screen->pixels, (CFIndex)screen->pitch * screen->h);
 		if (!data) return;
@@ -465,6 +481,10 @@ static int show_cursor(SDL_VideoDevice *device, WMcursor *c) {
 		if (!c && !blank) {
 			blank = [[NSCursor alloc] initWithImage:[[NSImage alloc] initWithSize:NSMakeSize(16, 16)] hotSpot:NSZeroPoint];
 		}
+		if (embed_active()) {
+			embed_send(EMBED_CURSOR, c ? 0 : -1, 0, 0, 0, 0);
+			return 1;
+		}
 		cursor = c ? (__bridge NSCursor *)c->cursor : blank;
 		if (inside) [cursor set];
 		return 1;
@@ -474,7 +494,25 @@ static int show_cursor(SDL_VideoDevice *device, WMcursor *c) {
 static void init_keymap(SDL_VideoDevice *device) {
 }
 
+static void embed_pump(void) {
+	EmbedMessage m;
+	while (view && embed_receive(&m)) {
+		if (m.type == EMBED_KEY || m.type == EMBED_MOUSE) {
+			embed_dispatch(view, &m, SDL_VideoSurface ? SDL_VideoSurface->h : 0);
+		} else if (m.type == EMBED_FOCUS) {
+			SDL_PrivateAppActive(m.a != 0, SDL_APPINPUTFOCUS);
+		} else if (m.type == EMBED_QUIT) {
+			SDL_PrivateQuit();
+		}
+	}
+}
+
 static void pump_events(SDL_VideoDevice *device) {
+	if (embed_active()) {
+		@autoreleasepool {
+			embed_pump();
+		}
+	}
 	for (;;) {
 		@autoreleasepool {
 			NSEvent *event = cocoa_app_next_event(NSDate.distantPast, YES);

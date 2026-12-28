@@ -105,6 +105,9 @@ bool Window::_open() {
 		ERR_PRINT("The UI needs the Renderer extension, which is not installed.");
 		return false;
 	}
+	if (Render::call("is_embedded").as_bool()) {
+		embed_popups = true; // There are no other windows, as in a web page.
+	}
 	if (Render::call("is_open").as_bool()) {
 		// The app's own window: the UI is drawn in it.
 		opened = main = true;

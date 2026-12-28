@@ -116,6 +116,8 @@ class Renderer {
 	static set clipboard(text : String) { command("set_clipboard", [text]); }
 	// Whether the system is set to dark apps.
 	static func isDarkMode() : Bool { return call("is_dark_mode").asBool(); }
+	// Whether the app is shown in a web page, where it has one window.
+	static func isEmbedded() : Bool { return call("is_embedded").asBool(); }
 
 	// Milliseconds since an arbitrary start.
 	static func getTicks() : Int { return call("get_ticks").asInt(); }

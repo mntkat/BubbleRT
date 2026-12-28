@@ -7,12 +7,14 @@
 //
 // Before the command, `--ext <file.fzext>` (any number of times) loads a native extension, in
 // addition to the installed ones (the "extensions" folder next to the executable).
+// `--embed`, only as the first argument, is how the browser plugin runs an app.
 
 #include "core/register_core_types.h"
 #include "core/string_utils.h"
 #include "extension/native_extension.h"
 #include "io/io_manager.h"
 #include "project/app.h"
+#include "project/embed.h"
 #include "project/project.h"
 #include "scene/register_scene_types.h"
 #include "script/lua_script_types.h"
@@ -117,7 +119,14 @@ int main(int argc, char **argv) {
 	std::vector<char *> rest;
 	rest.push_back(argv[0]);
 	int i = 1;
-	for (; i + 1 < argc && strcmp(argv[i], "--ext") == 0; i += 2) {
+	// --embed comes first of all: how the browser plugin runs an app (see project/embed.h).
+	if (argc > 1 && strcmp(argv[1], "--embed") == 0) {
+		if (!embed_enter()) {
+			return 1;
+		}
+		i++;
+	}
+	for (; !embed_is_active() && i + 1 < argc && strcmp(argv[i], "--ext") == 0; i += 2) {
 		ext_files.push_back(argv[i + 1]);
 	}
 	for (; i < argc; i++) {

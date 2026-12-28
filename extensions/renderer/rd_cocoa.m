@@ -16,6 +16,8 @@
 #import <QuartzCore/QuartzCore.h>
 #define COCOA_APP_DELEGATE RdAppDelegate
 #import "../macos/cocoa_app.h"
+#define COCOA_EMBED_EVENT RdEmbedEvent
+#import "../macos/cocoa_embed.h"
 
 static int new_cursor; /* for windows opened after set_cursor */
 static id quit_observer;
@@ -127,6 +129,11 @@ static NSCursor *cursor_shape(int shape) {
 	return NSCursor.arrowCursor; /* macOS shows the wait cursor itself, and has none for help */
 }
 
+static void show_cursor_shape(int shape) {
+	if (embed_active()) embed_send(EMBED_CURSOR, shape, 0, 0, 0, 0);
+	else [cursor_shape(shape) set];
+}
+
 /* ------------------------------------------------------------------ the view */
 
 @implementation RdView {
@@ -226,7 +233,7 @@ static NSCursor *cursor_shape(int shape) {
 	if (!w->buttons_down && !NSPointInRect(p, self.bounds)) return;
 	if (!w->tracking_leave) {
 		w->tracking_leave = 1;
-		[cursor_shape(w->cursor) set];
+		show_cursor_shape(w->cursor);
 	} else if (x == w->mouse_x && y == w->mouse_y) {
 		return;
 	}
@@ -260,7 +267,7 @@ static NSCursor *cursor_shape(int shape) {
 }
 - (void)cursorUpdate:(NSEvent *)event {
 	Win *w = win_of(self.window);
-	[cursor_shape(w ? w->cursor : 0) set];
+	show_cursor_shape(w ? w->cursor : 0);
 }
 
 - (void)scrollWheel:(NSEvent *)event {
@@ -302,6 +309,14 @@ static NSCursor *cursor_shape(int shape) {
 - (void)keyDown:(NSEvent *)event {
 	/* Keys an input method is composing with are its own. */
 	BOOL composing = self.hasMarkedText;
+	if (embed_active()) {
+		/* The host's window has the input methods. */
+		[self key:EV_KEY_DOWN vk:virtual_key(event) from:event];
+		if (!(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
+			[self insertText:event.characters replacementRange:NSMakeRange(NSNotFound, 0)];
+		}
+		return;
+	}
 	if (!composing) [self key:EV_KEY_DOWN vk:virtual_key(event) from:event];
 	if (composing || !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
 		[self interpretKeyEvents:@[ event ]];
@@ -378,7 +393,7 @@ static NSCursor *cursor_shape(int shape) {
 - (void)viewDidChangeBackingProperties {
 	Win *w = win_of(self.window);
 	[super viewDidChangeBackingProperties];
-	if (w) rd_window_resized(w, w->width, w->height, (int)self.window.backingScaleFactor);
+	if (w && !embed_active()) rd_window_resized(w, w->width, w->height, (int)self.window.backingScaleFactor);
 }
 
 - (void)layout {
@@ -491,6 +506,11 @@ int rd_sys_create(Win *w, const char *title) {
 		NSWindow *window;
 		RdView *view;
 		cocoa_app_start();
+		if (embed_active() && (w->flags & FLAG_RESIZABLE)) {
+			w->width = embed_shared()->width;
+			w->height = embed_shared()->height;
+			rect.size = NSMakeSize(w->width, w->height);
+		}
 		if (!delegate) delegate = [[RdWindowDelegate alloc] init];
 		if (!quit_observer) {
 			quit_observer = [[NSNotificationCenter defaultCenter]
@@ -509,7 +529,7 @@ int rd_sys_create(Win *w, const char *title) {
 		window = [window initWithContentRect:rect styleMask:style backing:NSBackingStoreBuffered defer:NO];
 		if (!window) return 0;
 		window.releasedWhenClosed = NO;
-		window.delegate = delegate;
+		if (!embed_active()) window.delegate = delegate;
 		window.title = [NSString stringWithUTF8String:title] ?: @"";
 		window.colorSpace = NSColorSpace.sRGBColorSpace;
 		window.restorable = NO;
@@ -554,13 +574,23 @@ void rd_sys_get_size(Win *w) {
 		w->width = (int)size.width;
 		w->height = (int)size.height;
 	}
-	w->scale = (int)ns(w).backingScaleFactor;
+	w->scale = embed_active() ? embed_shared()->scale : (int)ns(w).backingScaleFactor;
 	if (w->scale < 1) w->scale = 1;
+}
+
+/* An embedded window was given another size. */
+static void embed_set_size(Win *w, int width, int height) {
+	[ns(w) setContentSize:NSMakeSize(width, height)];
+	rd_window_resized(w, width, height, embed_shared()->scale);
 }
 
 void rd_sys_position(Win *w) {
 	NSWindow *window = ns(w);
 	NSRect content = [window contentRectForFrameRect:window.frame];
+	if (embed_active()) {
+		w->x = w->y = 0;
+		return;
+	}
 	w->x = (int)NSMinX(content);
 	w->y = (int)(screen_top() - NSMaxY(content));
 }
@@ -569,6 +599,11 @@ int rd_sys_resize(Win *w, int width, int height) {
 	@autoreleasepool {
 		NSWindow *window = ns(w);
 		NSRect content = [window contentRectForFrameRect:window.frame];
+		if (embed_active()) {
+			/* The page says how large a resizable one is. */
+			if (!(w->flags & FLAG_RESIZABLE)) embed_set_size(w, width, height);
+			return 1;
+		}
 		content.origin.y = NSMaxY(content) - height; /* the top stays */
 		content.size = NSMakeSize(width, height);
 		[window setFrame:[window frameRectForContentRect:content] display:NO];
@@ -577,6 +612,7 @@ int rd_sys_resize(Win *w, int width, int height) {
 }
 
 int rd_sys_move(Win *w, int x, int y) {
+	if (embed_active()) return 1;
 	@autoreleasepool {
 		NSWindow *window = ns(w);
 		NSRect content = [window contentRectForFrameRect:window.frame];
@@ -592,6 +628,7 @@ int rd_sys_follows_owner(const Win *w) {
 }
 
 int rd_sys_center(Win *w, const Win *over) {
+	if (embed_active()) return 1;
 	@autoreleasepool {
 		NSWindow *window = ns(w), *other = over ? ns(over) : nil;
 		NSScreen *screen = (other ? other.screen : window.screen) ?: NSScreen.mainScreen;
@@ -658,6 +695,7 @@ int rd_sys_shape(Win *w, const unsigned char *rgb, int width, int height, const 
 }
 
 void rd_sys_show(Win *w) {
+	if (embed_active()) return;
 	@autoreleasepool {
 		NSWindow *window = ns(w);
 		/* A child window stays above its parent. Adding one that is hidden would show it. */
@@ -693,13 +731,97 @@ int rd_sys_set_title(Win *w, const char *title) {
 
 int rd_can_present(RdWindow window, int vsync) {
 	if (((__bridge NSWindow *)window).visible) return 1;
-	if (vsync) usleep(16000);
+	if (vsync && embed_active()) {
+		/* The program shows the frames, so they keep the time a display would. */
+		static double due;
+		double now = rd_sys_ticks();
+		if (due > now) usleep((useconds_t)((due - now) * 1000));
+		due = (due > now - 100 ? due : now) + 1000.0 / 60;
+	} else if (vsync) {
+		usleep(16000);
+	}
 	return 0;
 }
 
 /* ------------------------------------------------------------------ events and the desktop */
 
+int rd_sys_embedded(void) {
+	return embed_active();
+}
+
+void rd_sys_show_frame(const Win *w, int (*read)(int x, int y, int w, int h, unsigned char *rgb)) {
+	static unsigned char *rgb;
+	static size_t capacity;
+	int width = w->width * w->scale, height = w->height * w->scale, slot;
+	size_t n = (size_t)width * height, i;
+	unsigned char *out = embed_begin_frame(width, height, &slot);
+	const unsigned char *in;
+	if (!out) return;
+	if (capacity < n) {
+		free(rgb);
+		rgb = (unsigned char *)malloc(n * 3);
+		capacity = rgb ? n : 0;
+	}
+	if (!rgb || !read(0, 0, width, height, rgb)) {
+		embed_shared()->slots[slot] = EMBED_SLOT_FREE;
+		return;
+	}
+	for (in = rgb, i = 0; i < n; ++i, in += 3, out += 4) {
+		out[0] = in[2];
+		out[1] = in[1];
+		out[2] = in[0];
+		out[3] = 255;
+	}
+	__sync_synchronize();
+	embed_send(EMBED_FRAME, slot, width, height, w->width, w->height);
+}
+
+static void embed_pump(void) {
+	NSWindow *window;
+	EmbedMessage m;
+	Win *w = NULL;
+	for (window in NSApp.windows) {
+		if (win_of(window)) w = win_of(window);
+	}
+	if (!w) return;
+	while (!rd_events_full() && embed_receive(&m)) {
+		switch (m.type) {
+			case EMBED_KEY:
+			case EMBED_MOUSE:
+				embed_dispatch(ns(w).contentView, &m, w->height);
+				break;
+			case EMBED_TEXT: {
+				NSUInteger length = 0;
+				while (length < 8 && m.text[length]) ++length;
+				[(RdView *)ns(w).contentView insertText:[NSString stringWithCharacters:m.text length:length]
+									   replacementRange:NSMakeRange(NSNotFound, 0)];
+				break;
+			}
+			case EMBED_FOCUS:
+				if (!m.a) w->buttons_down = 0;
+				rd_push_event(w, m.a ? EV_FOCUS_GAINED : EV_FOCUS_LOST);
+				break;
+			case EMBED_QUIT:
+				rd_push_event(w, EV_QUIT);
+				break;
+		}
+	}
+	/* Looked at each time, as a message may have come before the window opened. */
+	if (w->flags & FLAG_RESIZABLE) {
+		if (w->width != embed_shared()->width || w->height != embed_shared()->height || w->scale != embed_shared()->scale) {
+			embed_set_size(w, embed_shared()->width, embed_shared()->height);
+		}
+	} else if (w->scale != embed_shared()->scale) {
+		embed_set_size(w, w->width, w->height);
+	}
+}
+
 void rd_sys_pump(void) {
+	if (embed_active()) {
+		@autoreleasepool {
+			embed_pump();
+		}
+	}
 	while (!rd_events_full()) {
 		@autoreleasepool {
 			NSEvent *event = cocoa_app_next_event(NSDate.distantPast, YES);
@@ -710,6 +832,10 @@ void rd_sys_pump(void) {
 }
 
 void rd_sys_wait(int milliseconds) {
+	if (embed_active()) {
+		embed_wait(milliseconds);
+		return;
+	}
 	@autoreleasepool {
 		if (NSApp) cocoa_app_next_event([NSDate dateWithTimeIntervalSinceNow:milliseconds / 1000.0], NO);
 		else rd_sys_sleep(milliseconds);
@@ -720,7 +846,7 @@ void rd_sys_set_cursor(Win *w, int shape) {
 	@autoreleasepool {
 		if (w) w->cursor = shape;
 		else new_cursor = shape;
-		if (w && w->tracking_leave) [cursor_shape(shape) set];
+		if (w && (w->tracking_leave || embed_active())) show_cursor_shape(shape);
 	}
 }
 
@@ -728,6 +854,13 @@ int rd_sys_set_clipboard(Win *w, const char *text) {
 	@autoreleasepool {
 		NSString *string = [NSString stringWithUTF8String:text];
 		if (!string) return 0;
+		if (embed_active()) {
+			/* The host decides whether it gets there. */
+			if (strlen(text) >= EMBED_TEXT_BYTES) return 0;
+			strcpy(embed_shared()->copy, text);
+			embed_send(EMBED_COPY, 0, 0, 0, 0, 0);
+			return 1;
+		}
 		[NSPasteboard.generalPasteboard clearContents];
 		return [NSPasteboard.generalPasteboard setString:string forType:NSPasteboardTypeString];
 	}
@@ -735,6 +868,7 @@ int rd_sys_set_clipboard(Win *w, const char *text) {
 
 char *rd_sys_get_clipboard(Win *w) {
 	@autoreleasepool {
+		if (embed_active()) return strndup(embed_shared()->paste, EMBED_TEXT_BYTES - 1);
 		const char *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString].UTF8String;
 		return text ? strdup(text) : NULL;
 	}

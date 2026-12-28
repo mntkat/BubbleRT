@@ -449,3 +449,10 @@ void rd_sys_shutdown(void) {
 	if (class_registered) UnregisterClassW(window_class, rd_module);
 	class_registered = 0;
 }
+
+int rd_sys_embedded(void) {
+	return 0;
+}
+
+void rd_sys_show_frame(const Win *w, int (*read)(int x, int y, int w, int h, unsigned char *rgb)) {
+}

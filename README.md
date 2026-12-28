@@ -548,6 +548,37 @@ runs:
 .\build\BubbleRT.exe run samples\orbit\bin\orbit.fzx -- --backend gl11
 ```
 
+## Browser plugin
+
+`plugins/npapi` is an NPAPI plugin for macOS that runs `.fzx` apps in web pages. `build.sh` builds it
+into `build/npapi/BubbleRT.plugin` if it finds the [NPAPI SDK](https://github.com/projg2/npapi-sdk): in
+`$NPAPI_SDK`, or a `npapi-sdk` folder next to BubbleRT or in your home folder. The bundle has a copy of
+the runtime, the core library and the SDL and Renderer extensions in it. To install it, copy it to
+`~/Library/Internet Plug-Ins`, or to a `plugins` folder in the browser profile.
+
+```html
+<embed type="application/x-bubblert" src="orbit.fzx" args="--backend gl20" width="640" height="400">
+```
+
+- An app whose main window is resizable gets the element's size, and `resize` events. Any other is
+  scaled to fit. `args` are the app's arguments, separated by spaces.
+- Scripts can read the element's `state` (`empty`, `loading`, `running`, `ended` or `failed`), `error`,
+  `exitCode` and `version`, and call `stop()`, `start()` and `start(url)`.
+- `Renderer.isEmbedded()` tells an app that it is in a page. It then has one window: `createWindow`
+  fails, a second `Window` does not open, and popups and tooltips are drawn inside the main one.
+
+**Apps in a page are not trusted.** Each runs in its own process (`BubbleRT --embed`), in a macOS sandbox
+that it enters before it reads the package. It has no network, cannot start programs, and cannot read or
+write the user's files. `user://` is a folder for the site the app came from, in
+`~/Library/Application Support/BubbleRT/web`. Packages with native extensions are refused. An app
+gets the clipboard's text only when the user presses the keys to paste, and can only copy
+just after a click or key press. The process ends when the page or the browser goes.
+
+**Pale Moon for Apple silicon** (seen in 35.1.1) refuses every NPAPI plugin, this one included. Its check
+of a plugin's processor type knows only Intel and PowerPC
+(`GetArchitecturesForBinary` has no case for `CPU_TYPE_ARM64`), so plugins are listed as `[INVALID]` in the
+profile's `pluginreg.dat`. The plugin was tested in a copy of that version with the check corrected.
+
 ## The core library (bubblert)
 
 `lib\bubblert` is BubbleRT's core library, as libsunaba's `sunaba.core` and `sunaba.io`

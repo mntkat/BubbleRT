@@ -10,6 +10,7 @@
 # Environment:
 #   ARCHS                      architectures, e.g. "arm64 x86_64" for a universal build (this Mac's by default)
 #   MACOSX_DEPLOYMENT_TARGET   the oldest macOS to run on (11.0 by default)
+#   NPAPI_SDK                  the NPAPI SDK, for the browser plugin (see plugins/npapi/build.sh)
 
 set -euo pipefail
 
@@ -155,6 +156,9 @@ echo "Building SDL 1.2 extension..."
 echo "Building Renderer extension..."
 . "$ROOT/extensions/renderer/build.sh"
 
+echo "Building the browser plugin..."
+. "$ROOT/plugins/npapi/build.sh"
+
 echo "Built $OUT/BubbleRT"
 
 # The tests do not depend on each other, so they run at once. What each prints is kept together.
@@ -170,6 +174,17 @@ if [ "$RUN_TESTS" = 1 ]; then
 		NAMES+=("$t")
 		PIDS+=($!)
 	done
+	# The browser plugin's side of an app, without a browser. The app is given a file and a folder that
+	# it must not get at.
+	if [ -x "$OUT/npapi/test_player" ]; then
+		for t in sandbox input; do
+			"$OUT/BubbleRT" build "$ROOT/plugins/npapi/test/$t/$t.fzproj" -o "$OUT/npapi/$t.fzx" >/dev/null
+			"$OUT/npapi/test_player" "$OUT/npapi/BubbleRT.plugin/Contents/Resources/runtime" "$OUT/npapi/$t.fzx" \
+				"$OUT/npapi/$t.png" 6 -- "$ROOT/README.md" "$LOGS" >"$LOGS/npapi_$t.log" 2>&1 &
+			NAMES+=("npapi_$t")
+			PIDS+=($!)
+		done
+	fi
 	FAILED=()
 	for i in "${!PIDS[@]}"; do
 		wait "${PIDS[$i]}" || FAILED+=("${NAMES[$i]}")

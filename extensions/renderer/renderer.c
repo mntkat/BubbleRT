@@ -823,6 +823,10 @@ METHOD(create_window) {
 		set_error("Open the main window before creating others");
 		return;
 	}
+	if (rd_sys_embedded()) {
+		set_error("An embedded app has one window");
+		return;
+	}
 	if (w < 1 || w > 16384 || h < 1 || h > 16384) {
 		set_error("Window dimensions must be from 1 to 16384");
 		return;
@@ -1137,7 +1141,13 @@ METHOD(is_dark_mode) {
 	set_bool(result, rd_sys_is_dark());
 }
 
+/* Whether the app is shown inside another program, such as a web browser: see rd_sys_embedded. */
+METHOD(is_embedded) {
+	set_bool(result, rd_sys_embedded());
+}
+
 METHOD(present) {
+	if (backend && rd_sys_embedded()) rd_sys_show_frame(selected, backend->read_pixels);
 	if (!backend) fail(result, "Open a window before presenting");
 	else if (!backend->present()) fail(result, "Presenting the frame failed");
 	else set_bool(result, 1);
@@ -2465,6 +2475,7 @@ static void initialize(void *library, FZInitializationLevel level_) {
 		{"set_clipboard", set_clipboard, 'b', "s", NULL},
 		{"get_clipboard", get_clipboard, 's', "", NULL},
 		{"is_dark_mode", is_dark_mode, 'b', "", NULL},
+		{"is_embedded", is_embedded, 'b', "", NULL},
 		{"get_ticks", get_ticks, 'i', "", NULL},
 		{"delay", delay, 'b', "i", NULL},
 		{"get_error", get_error, 's', "", NULL},

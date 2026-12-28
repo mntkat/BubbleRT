@@ -1,0 +1,9 @@
+{
+	"name": "../../sandbox",
+	"version": "1.0.0",
+	"rootUrl": "app://",
+	"type": "executable",
+	"language": "lua",
+	"assetsdir": "assets",
+	"luabin": "main.lua"
+}

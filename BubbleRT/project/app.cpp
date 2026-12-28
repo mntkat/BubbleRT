@@ -5,6 +5,7 @@
 #include "../core/string_utils.h"
 #include "../io/io_zip.h"
 #include "../scene/resources.h"
+#include "embed.h"
 #include "fizzle_host.h"
 #include "fs.h"
 
@@ -161,6 +162,10 @@ Error AppHost::load(const String &p_app_path, const std::vector<String> &p_libra
 			if (!str_ends_with(str_to_lower(url), ".fzext") || NativeExtensionManager::is_extension_loaded(url)) {
 				continue;
 			}
+			if (embed_is_active()) {
+				print_error("Native extensions in packages (" + url + ") are not allowed in a web page.");
+				return ERR_UNAUTHORIZED;
+			}
 			Ref<NativeExtension> ext = NativeExtensionManager::load_extension_from_io(package, url);
 			if (ext.is_null()) {
 				print_error("Cannot load the native extension " + url + ".");
@@ -181,7 +186,15 @@ Error AppHost::load(const String &p_app_path, const std::vector<String> &p_libra
 		base = appdata.empty() ? fs_get_exe_dir() + "/user" : str_replace(appdata, "\\", "/") + "/BubbleRT";
 #endif
 	}
-	user_dir = str_replace(base, "\\", "/") + "/appdata/" + (header.name.empty() ? String("app") : header.name) + "/";
+	String folder = header.name.empty() ? String("app") : header.name;
+	if (embed_is_active()) {
+		// Any site can choose the name; it stays one folder's.
+		folder = str_replace(str_replace(folder, "/", "_"), "\\", "_");
+		if (folder[0] == '.') {
+			folder = "_" + folder;
+		}
+	}
+	user_dir = str_replace(base, "\\", "/") + "/appdata/" + folder + "/";
 	if (fs_make_dir(user_dir)) {
 		io->register_path(user_dir, "user://");
 	} else {

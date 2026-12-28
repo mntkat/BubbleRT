@@ -591,6 +591,14 @@
 				>
 			</File>
 			<File
+				RelativePath=".\project\embed.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\project\embed.h"
+				>
+			</File>
+			<File
 				RelativePath=".\project\fizzle_host.cpp"
 				>
 			</File>

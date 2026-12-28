@@ -1,5 +1,6 @@
 #include "lua_runtime.h"
 
+#include "../project/embed.h"
 #include "lua_bit32.h"
 
 #include <stdio.h>
@@ -30,6 +31,20 @@ bool LuaRuntime::init() {
 	ERR_FAIL_COND_V_MSG(L == NULL, false, "Could not create a Lua state.");
 	luaL_openlibs(L);
 	lua_open_bit32(L);
+	if (embed_is_active()) {
+		// The sandbox stops these too; without them, scripts can tell.
+		static const char *const removed[][2] = { { "os", "execute" }, { "io", "popen" }, { "package", "loadlib" } };
+		for (size_t i = 0; i < sizeof(removed) / sizeof(removed[0]); i++) {
+			lua_getglobal(L, removed[i][0]);
+			lua_pushnil(L);
+			lua_setfield(L, -2, removed[i][1]);
+			lua_pop(L, 1);
+		}
+		lua_getglobal(L, "package");
+		lua_pushliteral(L, "");
+		lua_setfield(L, -2, "cpath");
+		lua_pop(L, 1);
+	}
 
 	handle = Ref<LuaStateHandle>(memnew(LuaStateHandle));
 	handle->L = L;
