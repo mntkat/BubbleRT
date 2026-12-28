@@ -1,9 +1,10 @@
 # BubbleRT
 
-A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows. It is built with
-Visual C++ 2008 (C++03), uses Lua 5.1, and only needs KERNEL32.dll (subsystem 5.00, so Windows
-2000 and later). Optional native extensions provide SDL 1.2 video, input and audio, and a 2D/3D renderer over
-Direct3D 9, OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1.
+A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows and on modern macOS.
+On Windows it is built with Visual C++ 2008 (C++03) and only needs KERNEL32.dll (subsystem 5.00, so
+Windows 2000 and later). On macOS it runs natively, from macOS 11. It uses Lua 5.1. Optional native
+extensions provide SDL 1.2 video, input and audio, and a 2D/3D renderer over Direct3D 9 (Windows),
+Metal (macOS), OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1.
 
 It has seven parts:
 
@@ -18,8 +19,8 @@ It has seven parts:
   Lua 5.2's `bit32`, which the fizzle compiler needs.
 - **`BubbleRT/io`**: Sunaba's IoInterface system (see below). Apps reach their files
   through URL roots such as `app://` and `user://`.
-- **`BubbleRT/extension`**: native extensions in the manner of Godot's GDExtension: DLLs,
-  written in C against `bubblert_extension.h`, that add classes to the engine (see below).
+- **`BubbleRT/extension`**: native extensions in the manner of Godot's GDExtension: DLLs
+  (`.dylib` files on macOS), written in C against `bubblert_extension.h`, that add classes to the engine (see below).
 - **`BubbleRT/scene`**: a Godot-style user interface: controls, containers, themes, windows and BXML
   markup (see [User interface](#user-interface)).
 - **`BubbleRT/project`**: a gamepak-style build system. A `.fzproj` file is packed into an
@@ -27,6 +28,8 @@ It has seven parts:
 - **`BubbleRT/main.cpp`**: the `BubbleRT` command line.
 
 ## Building
+
+### Windows
 
 ```powershell
 .\build.bat test
@@ -41,6 +44,28 @@ SDL 1.2 sources with the Windows SDK and installs the extension in `build\extens
 builds the renderer extension into `build\extensions\renderer`. `build.bat
 debug` makes a debug build. You can also open `BubbleRT.sln` in Visual Studio 2008 and build
 it there: the project is a console app with the same sources and settings.
+
+### macOS
+
+```bash
+./build.sh test
+```
+
+`build.sh` does the same with the clang of Xcode or the Command Line Tools
+(`xcode-select --install`), and writes `build/BubbleRT` and `build/bubblert_tests`. Only what
+changed is compiled again. `./build.sh debug` makes a debug build. It builds for this Mac's
+processor; for a universal build, name both:
+
+```bash
+ARCHS="arm64 x86_64" ./build.sh
+```
+
+`MACOSX_DEPLOYMENT_TARGET` is the oldest macOS to run on, 11.0 by default.
+
+The rest of this file has Windows commands and paths. On macOS, `.\build\BubbleRT.exe` is
+`./build/BubbleRT`, paths have `/`, and an environment variable written `%NAME%` is `$NAME`.
+
+### Generated code
 
 `tools\gen_method_bind.py` generates `core\method_bind.gen.h`, the method binds for 0 to 6
 arguments. Run it again if you change how many arguments are supported.
@@ -98,7 +123,9 @@ When an app runs, BubbleRT sets it up the way Sunaba's App does:
   (`*.fzl` in the `libraries` folder next to `BubbleRT.exe`, or in `%BUBBLERT_LIBRARIES%`)
   whose `rootUrl` is not taken yet.
 - A `FileSystemIo` serves `user://`, the app's data folder:
-  `%APPDATA%\BubbleRT\appdata\<name>\`, or `%BUBBLERT_USER_DIR%\appdata\<name>\`.
+  `%APPDATA%\BubbleRT\appdata\<name>\` (on macOS,
+  `~/Library/Application Support/BubbleRT/appdata/<name>/`), or
+  `%BUBBLERT_USER_DIR%\appdata\<name>\`.
 - These are registered with an `IoManager`, which scripts get as the global `__ioManager`.
   The globals `__appName`, `__appType` and `_LUAPATH` or `_FZPATH` are set too.
 - `require`, `loadfile`, `dofile`, `bubblert.readfile` and the fizzle compiler all read
@@ -182,7 +209,7 @@ From fizzle, use the core library below.
 
 ## Native extensions
 
-A native extension is a DLL that adds classes to the engine at run time, in the manner of
+A native extension is a DLL (a `.dylib` on macOS) that adds classes to the engine at run time, in the manner of
 Godot's GDExtension. Its classes are used exactly like built-in ones: from Lua with
 `NativeObject.new` / `NativeReference.new`, from fizzle through the core library, and from
 C++ through `ClassDB`.
@@ -234,13 +261,14 @@ compatibility_minimum = "1.0"
 [libraries]
 windows.x86_32 = "bin/sample.dll"        ; relative to the .fzext ("res://" means the same)
 windows.debug = "bin/sample_debug.dll"
+macos = "bin/libsample.dylib"
 
 [dependencies]
 windows = ["bin/helper.dll"]             ; more DLLs to copy out of a package with it
 ```
 
-A `[libraries]` key is a set of dot-separated tags: `windows`, `x86_32` (`x86_64` in a 64-bit
-build), and `debug` or `release`. The entry whose tags all apply and are most in number wins.
+A `[libraries]` key is a set of dot-separated tags: `windows` or `macos`; `x86_32`, `x86_64`
+or `arm64`; and `debug` or `release`. The entry whose tags all apply and are most in number wins.
 
 **Where extensions are loaded from:**
 
@@ -253,7 +281,7 @@ build), and `debug` or `release`. The entry whose tags all apply and are most in
   DLLs. DLLs can only be loaded from disk, so they are first copied to a temporary folder,
   together with their `[dependencies]`, so the library finds them there. Such an extension
   runs the levels already reached at once, and it is unloaded, and its folder deleted, when
-  the app finishes.
+  the app finishes. On macOS, a library finds the ones next to it through `@loader_path`.
 
 **Unloading:** at shutdown, or when an app's extension is unloaded, the engine runs the
 deinitialization levels, then unregisters any classes the extension left registered. An
@@ -266,7 +294,7 @@ themselves.
 **Limits:**
 
 - An extension class must extend an engine class, not another extension class.
-- Only Windows is supported. A class name can only be registered once, so two extensions (or
+- Only Windows and macOS are supported. A class name can only be registered once, so two extensions (or
   two copies of one) cannot both register the same class.
 - An extension class's objects are made by name (`ClassDB::instantiate`, as scripts do). In
   C++, `memnew(RefCounted)` always makes a plain `RefCounted`.
@@ -350,11 +378,16 @@ sdl("close_window")
 To distribute it as an installed extension, copy `build\extensions\sdl12` into the
 runtime's `extensions` directory. To bundle it with one app, copy that folder into the
 app's assets and use a runtime without a second installed copy. The descriptor lists
-`bin/SDL.dll` as a dependency so the package loader extracts it alongside the binding.
+`bin/SDL.dll` (`bin/libSDL.dylib`) as a dependency so the package loader extracts it alongside the binding.
 
 The bundled SDL 1.2 has one local change, in `src/audio/windib/SDL_dibaudio.c`.
 `DIB_WaitDone` now treats a buffer that was never queued as finished. Before, closing the
 audio device right after opening it could wait forever.
+
+SDL 1.2's own Mac drivers use parts of macOS that no longer exist, so the extension has others:
+`extensions/sdl12/sdl_cocoa.m` for the window and input, and `sdl_coreaudio.c` for sound. A window
+has one pixel per point, enlarged on a Retina display. **Command** is SDL's `meta` key, and
+Control-click is a right click.
 
 ### Fizzle sample apps
 
@@ -405,19 +438,21 @@ Synth plays the scale followed by about two seconds of the chord.
 ## Renderer extension
 
 `extensions\renderer` registers the static class `Renderer`, plus `RendererTexture` and
-`RendererMesh`. The extension draws 2D and 3D graphics in a Win32 window it owns, through one of
-four backends:
+`RendererMesh`. The extension draws 2D and 3D graphics in a Win32 or Cocoa window it owns, through one of
+these backends:
 
 | Backend | API | Notes |
 | --- | --- | --- |
-| `d3d9` | Direct3D 9, fixed function | `d3d9.dll` is loaded when a window opens, so the extension still loads without DirectX 9. |
+| `d3d9` | Direct3D 9, fixed function | Windows only. `d3d9.dll` is loaded when a window opens, so the extension still loads without DirectX 9. |
+| `metal` | Metal | macOS only. |
 | `gl20` | OpenGL 2.0, GLSL 1.10 | Uses vertex buffer objects. |
-| `gles2` | OpenGL ES 2.0, GLSL ES 1.00 | Uses ANGLE (`libEGL.dll` and `libGLESv2.dll` next to the extension's DLL or on the DLL search path), or else the driver's WGL ES2 profile. Shares its renderer with `gl20`. |
-| `gl11` | OpenGL 1.1, fixed function | Every Windows has it, at worst as Microsoft's software renderer. |
+| `gles2` | OpenGL ES 2.0, GLSL ES 1.00 | Uses ANGLE (`libEGL.dll` and `libGLESv2.dll` next to the extension's DLL or on the DLL search path), or else, on Windows, the driver's WGL ES2 profile. On macOS, ANGLE is `libEGL.dylib` and `libGLESv2.dylib`. Shares its renderer with `gl20`. |
+| `gl11` | OpenGL 1.1, fixed function | Every Windows has it, at worst as Microsoft's software renderer. macOS still has OpenGL 2.1, which Apple deprecated. |
 
 `open_window(width, height, title, backend = "auto", flags = 0)` takes a backend name or a
-comma-separated list to try in order. `"auto"` tries `d3d9,gl20,gl11`, or the list in
-`%BUBBLERT_RENDERER%`. Flags are added together: `FLAG_HIDDEN` (1), `FLAG_VSYNC` (2) and
+comma-separated list to try in order. `"auto"` tries `d3d9,gl20,gl11` on
+Windows and `metal,gl20,gl11` on macOS, or the list in `%BUBBLERT_RENDERER%`. A backend that only
+the other system has is passed over. Flags are added together: `FLAG_HIDDEN` (1), `FLAG_VSYNC` (2) and
 `FLAG_RESIZABLE` (4). `get_backend()`, `get_backends()` and `get_info()` (`vendor`, `renderer`,
 `version`, `max_texture_size`, `npot`) describe the device.
 
@@ -494,8 +529,13 @@ r("close_window")
 - **Text.** `load_font(source, size, weight = 0, italic = false)` takes the name of an installed font
   or the bytes of a TrueType or OpenType file. `draw_text(font, text, x, y, rgb, alpha)` draws UTF-8
   text with its baseline at `y`; `text_width`, `char_advance`, `font_ascent` and `font_descent`
-  measure it. Characters the font lacks come from other Windows fonts.
+  measure it. Characters the font lacks come from other installed fonts.
 - **Desktop.** `set_clipboard`, `get_clipboard`, `set_cursor(shape)` and `is_dark_mode()`.
+
+On macOS, sizes and positions are in points. On a Retina display, shapes and text are drawn at its
+full resolution, and `get_pixel` gives the average of a point's pixels. **Command** counts as
+**Ctrl** in events, so the usual shortcuts (**Command-C** and so on) work. Control-click is a right
+click, and **Command-Q** sends the main window's `quit` event.
 
 From fizzle, `bubblert://BubbleRT.fz` wraps the extension as `Renderer`, `RendererTexture`,
 `RendererMesh`, `RendererFont` and `RendererEvent`, with camelCase methods (`Renderer.openWindow`,
@@ -567,7 +607,7 @@ other `BaseObject`s):
 
 A UI framework after Godot 4's, with libsunaba's names and markup: a tree of nodes, controls that
 lay themselves out with anchors or in containers, themes, and BXML files for screens. The
-Renderer extension draws it, so it runs on Direct3D 9 and on every OpenGL backend.
+Renderer extension draws it, so it runs on Direct3D 9, Metal and every OpenGL backend.
 
 ```
 #import "bubblert://UI.fz"
@@ -715,7 +755,7 @@ the controls above should load.
 ### Themes
 
 The default themes are Sunaba's, light and dark, each with eleven other accent colors, with text in
-Windows' Tahoma. `ThemeDB.useTheme("System")` follows the Windows setting and is the default;
+Tahoma, which Windows and macOS both have. `ThemeDB.useTheme("System")` follows the system's setting and is the default;
 `ThemeDB.getThemeNames()` lists the others. `ThemeDB.loadNamed` and `control.theme` give part of a
 window its own theme, and `addThemeColorOverride` and its siblings change one control. `.tres` theme
 files from Godot load too, as far as their resources are ones BubbleRT has.
@@ -736,7 +776,7 @@ The native extension tests load the sample extension as an installed one
 carries its own build of the sample, and check unloading and objects that outlive their
 extension. Without the DLLs, these tests are skipped.
 
-`build.bat test` also runs `tests/extensions/sdl12.lua` with SDL's dummy video and audio
+`build.bat test` (or `build.sh test`) also runs `tests/extensions/sdl12.lua` with SDL's dummy video and audio
 drivers to exercise the installed extension without opening a window or a sound device. It then
 runs `tests/extensions/renderer.lua`, which draws on every backend in hidden windows and checks
 the pixels: edges, text, blending, texture orientation, transforms, depth, lighting and culling. Backends

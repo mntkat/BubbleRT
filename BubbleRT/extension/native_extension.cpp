@@ -12,6 +12,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 #define FZ_VERSION_STRING "BubbleRT 1.0.0"
@@ -19,8 +22,18 @@
 // ------------------------------------------------------------------ .fzext files
 
 void NativeExtensionConfig::get_features(std::vector<String> &r_tags) {
+#if defined(__APPLE__)
+	r_tags.push_back("macos");
+#elif defined(_WIN32)
 	r_tags.push_back("windows");
+#else
+	r_tags.push_back("linux");
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+	r_tags.push_back("arm64");
+#else
 	r_tags.push_back(sizeof(void *) == 8 ? "x86_64" : "x86_32");
+#endif
 #ifdef _DEBUG
 	r_tags.push_back("debug");
 #else
@@ -671,7 +684,28 @@ Error NativeExtension::open_library(const String &p_library_path, const String &
 	}
 	return OK;
 #else
-	ERR_FAIL_V_MSG(ERR_UNAVAILABLE, "Native extensions are only supported on Windows.");
+	String path = fs_absolute(p_library_path);
+	// The libraries it needs are found through its own @loader_path.
+	void *h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+	if (!h) {
+		const char *reason = dlerror();
+		ERR_FAIL_V_MSG(ERR_CANT_OPEN, "Can't load extension library '" + path + "' (" + (reason ? reason : "unknown error") + ").");
+	}
+	void *entry = dlsym(h, p_entry_symbol.c_str());
+	if (!entry) {
+		dlclose(h);
+		ERR_FAIL_V_MSG(ERR_CANT_RESOLVE, "Extension library '" + path + "' has no entry symbol '" + p_entry_symbol + "'.");
+	}
+	module = h;
+	library_path = path;
+	memset(&initialization, 0, sizeof(initialization));
+	FZBool ok = ((FZInitializationFunction)entry)(&NativeExtensionInterface::get_proc_address, (FZLibraryPtr)this, &initialization);
+	if (!ok || !initialization.initialize) {
+		module = NULL;
+		dlclose(h);
+		ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Extension " + config_path + " refused to load (its entry symbol failed).");
+	}
+	return OK;
 #endif
 }
 
@@ -707,6 +741,8 @@ void NativeExtension::close() {
 		}
 #ifdef _WIN32
 		FreeLibrary((HMODULE)module);
+#else
+		dlclose(module);
 #endif
 		module = NULL;
 	}
@@ -803,7 +839,12 @@ Ref<NativeExtension> NativeExtensionManager::load_extension_from_io(const Ref<Io
 	// DLLs can only be loaded from disk: copy the library and its dependencies to a folder of
 	// their own, where the library finds them.
 	String base = _url_base_dir(p_url);
-	String temp = fs_get_temp_dir() + "bubblert_ext_" + itos((int64_t)GetCurrentProcessId()) + "_" + itos(++temp_counter) + "/";
+#ifdef _WIN32
+	int64_t pid = (int64_t)GetCurrentProcessId();
+#else
+	int64_t pid = (int64_t)getpid();
+#endif
+	String temp = fs_get_temp_dir() + "bubblert_ext_" + itos(pid) + "_" + itos(++temp_counter) + "/";
 	ERR_FAIL_COND_V_MSG(!fs_make_dir(temp), Ref<NativeExtension>(), "Can't create the folder " + temp + ".");
 	std::vector<String> files = config.dependencies;
 	files.insert(files.begin(), config.library);

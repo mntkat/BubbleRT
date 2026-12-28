@@ -4,3 +4,4 @@ compatibility_minimum = "1.0"
 
 [libraries]
 windows = "bin/bubblert_renderer.dll"
+macos = "bin/libbubblert_renderer.dylib"

@@ -5,8 +5,12 @@
 #include <algorithm>
 #include <math.h>
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 static const double DOUBLE_CLICK_MSEC = 400;
 static const double TOOLTIP_MSEC = 500;
@@ -274,7 +278,7 @@ void Window::set_size(const Vector2i &p_size) {
 	if (opened) {
 		Variant args[2] = { p_size.x, p_size.y };
 		_render("resize_window", args, 2);
-		// Windows limits it.
+		// The system limits it.
 		_resized(_render("get_width").as_int32(), _render("get_height").as_int32());
 	} else {
 		_resized(p_size.x, p_size.y);
@@ -310,7 +314,11 @@ void Window::wait_events(int p_msec) {
 	if (opened) {
 		Render::call("wait_events", p_msec);
 	} else {
+#ifdef _WIN32
 		Sleep((DWORD)fz_max(p_msec, 0));
+#else
+		usleep((useconds_t)fz_max(p_msec, 0) * 1000);
+#endif
 	}
 }
 

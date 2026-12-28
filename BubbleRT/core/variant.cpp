@@ -44,9 +44,9 @@ void Variant::_clear_internal() {
 			break;
 		case OBJECT:
 			if (_data._obj.obj) {
-				// A reference counted object is kept alive by its variants.
-				Object *obj = _data._obj.obj;
-				if (obj->is_ref_counted() && ObjectDB::get_instance(ObjectID(_data._obj.id)) == obj) {
+				// A reference counted object is kept alive by its variants. Others may be freed already.
+				Object *obj = as_object();
+				if (obj && obj->is_ref_counted()) {
 					RefCounted *rc = static_cast<RefCounted *>(obj);
 					if (rc->unreference()) {
 						type = NIL; // In case the destructor looks at this variant.
@@ -162,7 +162,7 @@ Variant::Variant(int64_t p_int) :
 		type(INT) { _data._int = p_int; }
 Variant::Variant(uint64_t p_int) :
 		type(INT) { _data._int = (int64_t)p_int; }
-#ifdef _MSC_VER
+#if defined(_MSC_VER) || defined(__APPLE__)
 Variant::Variant(long p_int) :
 		type(INT) { _data._int = p_int; }
 Variant::Variant(unsigned long p_int) :

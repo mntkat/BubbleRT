@@ -1,5 +1,7 @@
 #include "bubblert_extension.h"
+#ifdef _WIN32
 #define DECLSPEC __declspec(dllimport)
+#endif
 #include "SDL.h"
 #include <limits.h>
 #include <stdlib.h>

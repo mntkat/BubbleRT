@@ -34,8 +34,9 @@ class Renderer {
 		NativeObject.callStatic("Renderer", method, Convert.toArrayList(args));
 	}
 
-	// backend: "auto" (d3d9, then gl20, then gl11, or %BUBBLERT_RENDERER%), one of
-	// getBackends(), or a comma-separated list to try in order.
+	// backend: "auto" (d3d9, or metal on macOS, then gl20, then gl11; the environment variable
+	// BUBBLERT_RENDERER overrides that), one of getBackends(), or a comma-separated list to try
+	// in order.
 	static func openWindow(width : Int, height : Int, title : String, backend : String = "auto", flags : Int = 0) : Void {
 		command("open_window", [width, height, title, backend, flags]);
 	}
@@ -73,7 +74,7 @@ class Renderer {
 
 	static func setTitle(title : String) : Void { command("set_title", [title]); }
 
-	// The backend in use: "d3d9", "gl20", "gles2" or "gl11", or "" with no window.
+	// The backend in use: "d3d9", "metal", "gl20", "gles2" or "gl11", or "" with no window.
 	static func getBackend() : String { return call("get_backend").asString(); }
 
 	static func getBackends() : Array<String> {
@@ -113,7 +114,7 @@ class Renderer {
 	static func setCursor(shape : Int) : Void { command("set_cursor", [shape]); }
 	static get clipboard() : String { return call("get_clipboard").asString(); }
 	static set clipboard(text : String) { command("set_clipboard", [text]); }
-	// Whether Windows is set to dark apps.
+	// Whether the system is set to dark apps.
 	static func isDarkMode() : Bool { return call("is_dark_mode").asBool(); }
 
 	// Milliseconds since an arbitrary start.

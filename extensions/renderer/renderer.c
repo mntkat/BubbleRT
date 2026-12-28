@@ -1,14 +1,14 @@
-/* renderer.c - the Renderer native extension: a 2D and 3D renderer over Direct3D 9, OpenGL 2.0,
- * OpenGL ES 2.0 and OpenGL 1.1 (see rd.h for the backends).
+/* renderer.c - the Renderer native extension: a 2D and 3D renderer over Direct3D 9, Metal,
+ * OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1 (see rd.h for the backends).
  *
  * It registers the static class Renderer and the reference-counted RendererTexture,
- * RendererMesh and RendererFont. The extension owns a main Win32 window with the device,
- * and any number of others that draw with it. Textures and meshes keep their pixels and
+ * RendererMesh and RendererFont. The extension owns a main window with the device, and any
+ * number of others that draw with it (see rd_window.h for what makes the windows). Textures and meshes keep their pixels and
  * vertices, so they can be made before a window opens and survive closing it or switching
  * backends: each is uploaded to the device the first time it is drawn there.
  */
 #include "bubblert_extension.h"
-#include "rd.h"
+#include "rd_window.h"
 #include <limits.h>
 #include <math.h>
 #include <stdarg.h>
@@ -16,11 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifndef WM_MOUSEWHEEL
-#define WM_MOUSEWHEEL 0x020A
-#endif
-#ifndef WM_MOUSELEAVE
-#define WM_MOUSELEAVE 0x02A3
+#ifdef _MSC_VER
+#define vsnprintf _vsnprintf /* Visual C++ 2008 has only this one */
 #endif
 
 static FZInterfaceClassdbRegisterClass register_class;
@@ -50,19 +47,12 @@ static FZInterfaceVariantSetNil set_nil;
 static FZInterfaceObjectIsClass is_class;
 static FZInterfaceObjectGetExtensionInstance extension_instance;
 
-HMODULE rd_module;
-
-BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
-	if (reason == DLL_PROCESS_ATTACH) rd_module = instance;
-	return TRUE;
-}
-
 static char last_error[512];
 
 void rd_set_error(char *error, const char *format, ...) {
 	va_list args;
 	va_start(args, format);
-	_vsnprintf(error, 255, format, args);
+	vsnprintf(error, 255, format, args);
 	error[255] = 0;
 	va_end(args);
 }
@@ -70,7 +60,7 @@ void rd_set_error(char *error, const char *format, ...) {
 static void set_error(const char *format, ...) {
 	va_list args;
 	va_start(args, format);
-	_vsnprintf(last_error, sizeof(last_error) - 1, format, args);
+	vsnprintf(last_error, sizeof(last_error) - 1, format, args);
 	last_error[sizeof(last_error) - 1] = 0;
 	va_end(args);
 }
@@ -230,48 +220,35 @@ static void m_normal(float *n, const float *m) {
 
 /* ------------------------------------------------------------------ device state */
 
-#define FLAG_HIDDEN 1
-#define FLAG_VSYNC 2
-#define FLAG_RESIZABLE 4
-#define FLAG_POPUP 8 /* no frame, and never active: a menu that leaves the focus where it is */
-#define FLAG_PASS_THROUGH 16 /* the mouse goes to what is under it, as with a tooltip */
 #define STACK_DEPTH 32
 
+#ifdef __APPLE__
+static const RdBackend *const all_backends[] = {&rd_metal_backend, &rd_gl20_backend, &rd_gles2_backend, &rd_gl11_backend};
+#define BACKEND_NAMES "metal, gl20, gles2, gl11"
+static const char default_order[] = "metal,gl20,gl11";
+#else
 static const RdBackend *const all_backends[] = {&rd_d3d9_backend, &rd_gl20_backend, &rd_gles2_backend, &rd_gl11_backend};
-#define BACKEND_COUNT 4
+#define BACKEND_NAMES "d3d9, gl20, gles2, gl11"
 static const char default_order[] = "d3d9,gl20,gl11";
+#endif
+#define BACKEND_COUNT 4
 
 static const RdBackend *backend; /* NULL while no window is open */
 static RdInfo info;
 static unsigned generation; /* changes whenever a device opens */
 
-/* A window. The first in the list is the main one; closing it closes all. */
-typedef struct Win {
-	int id;
-	HWND hwnd;
-	RdHandle target; /* the backend's; NULL for the main window */
-	int width, height;
-	int flags;
-	int x, y; /* of the drawing area, on the screen */
-	struct Win *owner; /* it stays above this one, and closes with it */
-	int mouse_x, mouse_y, buttons_down, tracking_leave;
-	HCURSOR cursor;
-	struct Win *next;
-} Win;
-
-static Win *windows;
+static Win *windows; /* the first is the main one; closing it closes all */
 static Win *selected; /* what drawing, the size, the title and so on are about */
 static int last_window_id;
 /* The selected window's, or NULL and zeros. */
-static HWND window;
 static int width, height;
+static int pixel_scale = 1;
 static int mode_3d;
 static float projection[16], view[16];
 static float stack[STACK_DEPTH][16];
 static int top;
 static int blend = RD_BLEND_ALPHA, depth_test, depth_write, cull = RD_CULL_NONE, lighting = 1;
 static float light_dir[3] = {-0.4f, -1.0f, -0.6f}, light_color[3] = {1, 1, 1}, ambient[3] = {0.3f, 0.3f, 0.3f};
-static LARGE_INTEGER clock_start, clock_rate;
 
 static void color_floats(float *out, FZInt rgb) {
 	out[0] = (float)((rgb >> 16) & 255) / 255;
@@ -517,35 +494,22 @@ static void return_mesh(FZVariantPtr result, RdVertex *vertices, int vertex_coun
 
 /* ------------------------------------------------------------------ the window and its events */
 
-enum {
-	EV_QUIT, EV_KEY_DOWN, EV_KEY_UP, EV_TEXT, EV_MOTION, EV_BUTTON_DOWN, EV_BUTTON_UP, EV_WHEEL, EV_RESIZE,
-	EV_EXPOSE, EV_FOCUS_GAINED, EV_FOCUS_LOST, EV_LEAVE, EV_CLOSE
-};
-
 static const char *const event_names[] = {
 	"quit", "key_down", "key_up", "text", "mouse_motion", "mouse_down", "mouse_up", "mouse_wheel", "resize",
 	"expose", "focus_gained", "focus_lost", "mouse_leave", "window_close"
 };
 
-typedef struct {
-	int type, window;
-	int vk, mods, repeat;
-	int x, y, dx, dy, button;
-	char text[8];
-} Event;
-
 #define QUEUE_SIZE 256
 static Event queue[QUEUE_SIZE];
 static int queue_head, queue_count;
-static WCHAR high_surrogate;
-static const WCHAR window_class[] = L"BubbleRTRenderer";
-static int class_registered;
-static HCURSOR new_cursor; /* for windows opened after set_cursor */
-
-static Win *find_win(HWND hwnd) {
+Win *rd_find_window(RdWindow handle) {
 	Win *w;
-	for (w = windows; w && w->hwnd != hwnd; w = w->next) {}
+	for (w = windows; w && w->handle != handle; w = w->next) {}
 	return w;
+}
+
+int rd_is_main_window(const Win *w) {
+	return w == windows;
 }
 
 static Win *win_by_id(FZInt id) {
@@ -554,7 +518,7 @@ static Win *win_by_id(FZInt id) {
 	return w;
 }
 
-static Event *push_event(const Win *w, int type) {
+Event *rd_push_event(const Win *w, int type) {
 	Event *e;
 	if (queue_count == QUEUE_SIZE) return NULL;
 	e = &queue[(queue_head + queue_count++) % QUEUE_SIZE];
@@ -564,10 +528,9 @@ static Event *push_event(const Win *w, int type) {
 	return e;
 }
 
-static int modifiers(void) {
-	return (GetKeyState(VK_SHIFT) < 0 ? 1 : 0) | (GetKeyState(VK_CONTROL) < 0 ? 2 : 0) |
-			(GetKeyState(VK_MENU) < 0 ? 4 : 0);
-}
+#ifndef _WIN32
+#include "rd_keys.h"
+#endif
 
 /* Key names, as SDL 1.2 names them where it can. */
 static void key_name(int vk, char *out) {
@@ -579,7 +542,7 @@ static void key_name(int vk, char *out) {
 		{VK_HOME, "home"}, {VK_INSERT, "insert"}, {VK_DELETE, "delete"}, {VK_MULTIPLY, "[*]"},
 		{VK_ADD, "[+]"}, {VK_SUBTRACT, "[-]"}, {VK_DECIMAL, "[.]"}, {VK_DIVIDE, "[/]"},
 		{0xBA, ";"}, {0xBB, "="}, {0xBC, ","}, {0xBD, "-"}, {0xBE, "."}, {0xBF, "/"}, {0xC0, "`"},
-		{0xDB, "["}, {0xDC, "\\"}, {0xDD, "]"}, {0xDE, "'"}
+		{0xDB, "["}, {0xDC, "\\"}, {0xDD, "]"}, {0xDE, "'"}, {VK_LWIN, "meta"}
 	};
 	size_t i;
 	if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) {
@@ -604,262 +567,92 @@ static void key_name(int vk, char *out) {
 	strcpy(out, "unknown");
 }
 
-static void button_event(Win *w, int type, int button, LPARAM lp) {
-	Event *e = push_event(w, type);
-	if (e) {
-		e->button = button;
-		e->x = (short)LOWORD(lp);
-		e->y = (short)HIWORD(lp);
-		e->mods = modifiers();
-	}
-	if (type == EV_BUTTON_DOWN) {
-		if (!w->buttons_down) SetCapture(w->hwnd);
-		w->buttons_down |= 1 << button;
-	} else {
-		w->buttons_down &= ~(1 << button);
-		if (!w->buttons_down) ReleaseCapture();
-	}
-}
-
-static void win_resized(Win *w, int new_width, int new_height) {
+/* The window's drawing area has another size, or another number of pixels. */
+void rd_window_resized(Win *w, int new_width, int new_height, int new_scale) {
 	Win *other;
 	Event *e;
-	if (w->width == new_width && w->height == new_height) return;
+	int same_size = w->width == new_width && w->height == new_height;
+	if (same_size && w->scale == new_scale) return;
 	w->width = new_width;
 	w->height = new_height;
+	w->scale = new_scale;
 	if (backend) {
 		if (w != selected) backend->window_select(w->target);
-		backend->resize(new_width, new_height);
+		backend->resize(new_width * new_scale, new_height * new_scale);
 		if (w != selected) backend->window_select(selected->target);
 	}
 	if (w == selected) {
 		width = new_width;
 		height = new_height;
+		pixel_scale = new_scale;
 		if (!mode_3d) m_ortho(projection, 0, (float)width, (float)height, 0, -1, 1);
 	}
-	e = push_event(w, EV_RESIZE);
-	if (e) {
+	e = rd_push_event(w, same_size ? EV_EXPOSE : EV_RESIZE);
+	if (e && !same_size) {
 		e->x = new_width;
 		e->y = new_height;
 	}
 	/* Direct3D 9 resizes the main window by resetting the device, which empties the others. */
 	for (other = windows; w == windows && other; other = other->next) {
-		if (other != w) push_event(other, EV_EXPOSE);
+		if (other != w) rd_push_event(other, EV_EXPOSE);
 	}
 }
 
-static void win_position(Win *w) {
-	POINT p = {0, 0};
-	ClientToScreen(w->hwnd, &p);
-	w->x = p.x;
-	w->y = p.y;
-}
-
 /* A window takes its popups along, even while the user drags it. */
-static void win_moved(Win *w) {
+void rd_window_moved(Win *w) {
 	int dx = w->x, dy = w->y;
 	Win *p;
-	win_position(w);
+	rd_sys_position(w);
 	dx = w->x - dx;
 	dy = w->y - dy;
 	if (!dx && !dy) return;
 	for (p = windows; p; p = p->next) {
-		if (p->owner == w && (p->flags & FLAG_POPUP)) {
-			SetWindowPos(p->hwnd, NULL, p->x + dx, p->y + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-		}
+		if (p->owner == w && (p->flags & FLAG_POPUP) && !rd_sys_follows_owner(p)) rd_sys_move(p, p->x + dx, p->y + dy);
 	}
 }
 
-/* Shows a window in front, active unless it is a popup. */
-static void win_show(Win *w) {
-	if (w->flags & FLAG_POPUP) {
-		SetWindowPos(w->hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-		return;
-	}
-	ShowWindow(w->hwnd, IsIconic(w->hwnd) ? SW_RESTORE : SW_SHOW);
-	SetForegroundWindow(w->hwnd);
-}
-
-static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+void rd_push_text(const Win *w, unsigned code) {
 	Event *e;
-	Win *w = find_win(hwnd);
-	if (!w) return DefWindowProcW(hwnd, msg, wp, lp); /* it is being made or destroyed */
-	switch (msg) {
-		case WM_CLOSE:
-			push_event(w, w == windows ? EV_QUIT : EV_CLOSE);
-			return 0;
-		case WM_ERASEBKGND:
-			return 1;
-		case WM_MOVE:
-			if (!IsIconic(hwnd)) win_moved(w);
-			return 0;
-		case WM_MOUSEACTIVATE:
-			if (w->flags & FLAG_POPUP) return MA_NOACTIVATE;
-			break;
-		case WM_NCHITTEST:
-			if (w->flags & FLAG_PASS_THROUGH) return HTTRANSPARENT;
-			break;
-		case WM_PAINT:
-			ValidateRect(hwnd, NULL);
-			push_event(w, EV_EXPOSE);
-			return 0;
-		case WM_SETFOCUS:
-			push_event(w, EV_FOCUS_GAINED);
-			return 0;
-		case WM_KILLFOCUS:
-			push_event(w, EV_FOCUS_LOST);
-			if (w->buttons_down) {
-				w->buttons_down = 0;
-				ReleaseCapture();
-			}
-			return 0;
-		case WM_SIZE:
-			if (wp != SIZE_MINIMIZED && LOWORD(lp) > 0 && HIWORD(lp) > 0) win_resized(w, LOWORD(lp), HIWORD(lp));
-			return 0;
-		case WM_KEYDOWN:
-		case WM_SYSKEYDOWN:
-		case WM_KEYUP:
-		case WM_SYSKEYUP:
-			e = push_event(w, msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN ? EV_KEY_DOWN : EV_KEY_UP);
-			if (e) {
-				e->vk = (int)wp;
-				e->mods = modifiers();
-				e->repeat = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && (lp & 0x40000000) != 0;
-			}
-			if (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) break; /* Alt+F4 and the system menu */
-			return 0;
-		case WM_CHAR: {
-			unsigned code = (unsigned)wp;
-			if (code >= 0xD800 && code < 0xDC00) {
-				high_surrogate = (WCHAR)code;
-				return 0;
-			}
-			if (code >= 0xDC00 && code < 0xE000) {
-				code = high_surrogate ? 0x10000 + ((high_surrogate - 0xD800) << 10) + (code - 0xDC00) : 0xFFFD;
-			}
-			high_surrogate = 0;
-			if (code < 32 || code == 127) return 0;
-			e = push_event(w, EV_TEXT);
-			if (e) {
-				unsigned char *t = (unsigned char *)e->text;
-				if (code < 0x80) {
-					t[0] = (unsigned char)code;
-				} else if (code < 0x800) {
-					t[0] = (unsigned char)(0xC0 | (code >> 6));
-					t[1] = (unsigned char)(0x80 | (code & 63));
-				} else if (code < 0x10000) {
-					t[0] = (unsigned char)(0xE0 | (code >> 12));
-					t[1] = (unsigned char)(0x80 | ((code >> 6) & 63));
-					t[2] = (unsigned char)(0x80 | (code & 63));
-				} else {
-					t[0] = (unsigned char)(0xF0 | (code >> 18));
-					t[1] = (unsigned char)(0x80 | ((code >> 12) & 63));
-					t[2] = (unsigned char)(0x80 | ((code >> 6) & 63));
-					t[3] = (unsigned char)(0x80 | (code & 63));
-				}
-			}
-			return 0;
-		}
-		case WM_MOUSEMOVE: {
-			int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
-			if (!w->tracking_leave) {
-				TRACKMOUSEEVENT track;
-				track.cbSize = sizeof(track);
-				track.dwFlags = TME_LEAVE;
-				track.hwndTrack = hwnd;
-				track.dwHoverTime = 0;
-				w->tracking_leave = TrackMouseEvent(&track) != 0;
-			} else if (x == w->mouse_x && y == w->mouse_y) {
-				return 0;
-			}
-			e = push_event(w, EV_MOTION);
-			if (e) {
-				e->x = x;
-				e->y = y;
-				e->dx = x - w->mouse_x;
-				e->dy = y - w->mouse_y;
-			}
-			w->mouse_x = x;
-			w->mouse_y = y;
-			return 0;
-		}
-		case WM_MOUSELEAVE:
-			w->tracking_leave = 0;
-			push_event(w, EV_LEAVE);
-			return 0;
-		case WM_SETCURSOR:
-			if (LOWORD(lp) != HTCLIENT || !w->cursor) break;
-			SetCursor(w->cursor);
-			return TRUE;
-		case WM_LBUTTONDOWN: button_event(w, EV_BUTTON_DOWN, 1, lp); return 0;
-		case WM_MBUTTONDOWN: button_event(w, EV_BUTTON_DOWN, 2, lp); return 0;
-		case WM_RBUTTONDOWN: button_event(w, EV_BUTTON_DOWN, 3, lp); return 0;
-		case WM_LBUTTONUP: button_event(w, EV_BUTTON_UP, 1, lp); return 0;
-		case WM_MBUTTONUP: button_event(w, EV_BUTTON_UP, 2, lp); return 0;
-		case WM_RBUTTONUP: button_event(w, EV_BUTTON_UP, 3, lp); return 0;
-		case WM_MOUSEWHEEL: {
-			POINT p;
-			p.x = (short)LOWORD(lp);
-			p.y = (short)HIWORD(lp);
-			ScreenToClient(hwnd, &p);
-			e = push_event(w, EV_WHEEL);
-			if (e) {
-				e->x = p.x;
-				e->y = p.y;
-				e->dy = (short)HIWORD(wp) / WHEEL_DELTA;
-				e->mods = modifiers();
-			}
-			return 0;
-		}
+	unsigned char *t;
+	if (code < 32 || code == 127) return;
+	e = rd_push_event(w, EV_TEXT);
+	if (!e) return;
+	t = (unsigned char *)e->text;
+	if (code < 0x80) {
+		t[0] = (unsigned char)code;
+	} else if (code < 0x800) {
+		t[0] = (unsigned char)(0xC0 | (code >> 6));
+		t[1] = (unsigned char)(0x80 | (code & 63));
+	} else if (code < 0x10000) {
+		t[0] = (unsigned char)(0xE0 | (code >> 12));
+		t[1] = (unsigned char)(0x80 | ((code >> 6) & 63));
+		t[2] = (unsigned char)(0x80 | (code & 63));
+	} else {
+		t[0] = (unsigned char)(0xF0 | (code >> 18));
+		t[1] = (unsigned char)(0x80 | ((code >> 12) & 63));
+		t[2] = (unsigned char)(0x80 | ((code >> 6) & 63));
+		t[3] = (unsigned char)(0x80 | (code & 63));
 	}
-	return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-static WCHAR *widen(const char *utf8) {
-	int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
-	WCHAR *w = n > 0 ? (WCHAR *)malloc(sizeof(WCHAR) * n) : NULL;
-	if (w) MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, n);
-	return w;
+int rd_events_full(void) {
+	return queue_count == QUEUE_SIZE;
 }
 
-static Win *make_window(int w, int h, const WCHAR *title, int flags, Win *owner) {
-	DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
-	RECT rect;
-	Win *win, **end;
-	if (!class_registered) {
-		WNDCLASSW wc;
-		memset(&wc, 0, sizeof(wc));
-		wc.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
-		wc.lpfnWndProc = window_proc;
-		wc.hInstance = rd_module;
-		wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-		wc.hIcon = LoadIcon(GetModuleHandle(NULL), MAKEINTRESOURCE(1));
-		if (!wc.hIcon) wc.hIcon = LoadIcon(NULL, IDI_APPLICATION);
-		wc.lpszClassName = window_class;
-		if (!RegisterClassW(&wc)) return NULL;
-		class_registered = 1;
-	}
-	if (flags & FLAG_POPUP) style = WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
-	else if (flags & FLAG_RESIZABLE) style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
-	rect.left = rect.top = 0;
-	rect.right = w;
-	rect.bottom = h;
-	AdjustWindowRect(&rect, style, FALSE);
-	win = (Win *)calloc(1, sizeof(Win));
+static Win *make_window(int w, int h, const char *title, int flags, Win *owner) {
+	Win *win = (Win *)calloc(1, sizeof(Win)), **end;
 	if (!win) return NULL;
-	win->hwnd = CreateWindowExW(flags & FLAG_POPUP ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0, window_class, title, style,
-			CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, owner ? owner->hwnd : NULL, NULL, rd_module, NULL);
-	if (!win->hwnd) {
+	win->width = w;
+	win->height = h;
+	win->scale = 1;
+	win->owner = owner;
+	win->flags = flags;
+	if (!rd_sys_create(win, title)) {
 		free(win);
 		return NULL;
 	}
 	win->id = ++last_window_id;
-	win->width = w;
-	win->height = h;
-	win->owner = owner;
-	win->flags = flags;
-	win_position(win);
-	win->cursor = new_cursor;
+	rd_sys_position(win);
 	for (end = &windows; *end; end = &(*end)->next) {}
 	*end = win;
 	return win;
@@ -867,9 +660,9 @@ static Win *make_window(int w, int h, const WCHAR *title, int flags, Win *owner)
 
 static void setup_window(Win *w) {
 	selected = w;
-	window = w ? w->hwnd : NULL;
 	width = w ? w->width : 0;
 	height = w ? w->height : 0;
+	pixel_scale = w ? w->scale : 1;
 }
 
 /* Drawing goes on in the window, as after begin_2d. */
@@ -882,7 +675,7 @@ static int select_win(Win *w) {
 
 static void destroy_win(Win *w) {
 	Win **p, *other;
-	/* Windows destroys the windows it owns with it. */
+	/* A window goes with the one that owns it. */
 	for (other = windows; other;) {
 		if (other->owner == w) {
 			destroy_win(other);
@@ -893,10 +686,9 @@ static void destroy_win(Win *w) {
 	}
 	if (w == selected && w != windows) select_win(windows);
 	if (w->target) backend->window_destroy(w->target);
-	if (w->buttons_down) ReleaseCapture();
 	for (p = &windows; *p != w; p = &(*p)->next) {}
 	*p = w->next;
-	DestroyWindow(w->hwnd);
+	rd_sys_destroy(w);
 	free(w);
 }
 
@@ -926,9 +718,18 @@ static const RdBackend *find_backend(const char *name, size_t length) {
 	return NULL;
 }
 
-/* Tries each backend of a comma-separated list, each in a new window (a window's pixel
- * format can only be set once). */
-static int open_device(int w, int h, const WCHAR *title, const char *list, int flags) {
+/* A backend of another system, which a list may name for scripts that run on both. */
+static int is_foreign_backend(const char *name, size_t length) {
+#ifdef __APPLE__
+	return length == 4 && !memcmp(name, "d3d9", 4);
+#else
+	return length == 5 && !memcmp(name, "metal", 5);
+#endif
+}
+
+/* Tries each backend of a comma-separated list, each in a new window (on Windows, a window's
+ * pixel format can only be set once). */
+static int open_device(int w, int h, const char *title, const char *list, int flags) {
 	char errors[sizeof(last_error)], error[256];
 	const char *p = list;
 	errors[0] = 0;
@@ -936,32 +737,35 @@ static int open_device(int w, int h, const WCHAR *title, const char *list, int f
 		const char *name = p, *end = strchr(p, ',');
 		size_t length = end ? (size_t)(end - p) : strlen(p);
 		const RdBackend *candidate = find_backend(name, length);
+		Win *win;
 		p += length + (end ? 1 : 0);
-		if (!candidate) {
-			set_error("Unknown renderer backend '%.*s' (use d3d9, gl20, gles2, gl11 or auto)", (int)length, name);
-			return 0;
-		}
-		setup_window(make_window(w, h, title, flags, NULL));
-		if (!window) {
-			set_error("Cannot create the window (error %lu)", GetLastError());
-			return 0;
-		}
 		error[0] = 0;
-		memset(&info, 0, sizeof(info));
-		if (candidate->open(window, w, h, (flags & FLAG_VSYNC) != 0, &info, error)) {
-			backend = candidate;
-			++generation;
-			if (!(flags & FLAG_HIDDEN)) {
-				ShowWindow(window, SW_SHOW);
-				SetForegroundWindow(window);
+		if (candidate) {
+			win = make_window(w, h, title, flags, NULL);
+			if (!win) {
+				set_error("Cannot create the window (error %lu)", rd_sys_last_error());
+				return 0;
 			}
-			return 1;
+			setup_window(win);
+			memset(&info, 0, sizeof(info));
+			if (candidate->open(win->handle, win->width * win->scale, win->height * win->scale, (flags & FLAG_VSYNC) != 0,
+						&info, error)) {
+				backend = candidate;
+				++generation;
+				if (!(flags & FLAG_HIDDEN)) rd_sys_show(win);
+				return 1;
+			}
+			setup_window(NULL);
+			destroy_win(windows);
+		} else if (is_foreign_backend(name, length)) {
+			strcpy(error, "not on this system");
+		} else {
+			set_error("Unknown renderer backend '%.*s' (use " BACKEND_NAMES " or auto)", (int)length, name);
+			return 0;
 		}
-		setup_window(NULL);
-		destroy_win(windows);
-		if (strlen(errors) + strlen(candidate->name) + strlen(error) + 8 < sizeof(errors)) {
+		if (strlen(errors) + length + strlen(error) + 8 < sizeof(errors)) {
 			if (errors[0]) strcat(errors, "; ");
-			strcat(errors, candidate->name);
+			strncat(errors, name, length);
 			strcat(errors, ": ");
 			strcat(errors, error);
 		}
@@ -975,7 +779,6 @@ METHOD(open_window) {
 	FZInt w = as_int(args[0]), h = as_int(args[1]), flags = as_int(args[4]);
 	int length;
 	char *title = NULL, *list = NULL;
-	WCHAR *wide = NULL;
 	const char *order;
 	if (w < 1 || w > 16384 || h < 1 || h > 16384) {
 		fail(result, "Window dimensions must be from 1 to 16384");
@@ -983,8 +786,7 @@ METHOD(open_window) {
 	}
 	title = copy_string(args[2], &length);
 	list = copy_string(args[3], &length);
-	wide = title ? widen(title) : NULL;
-	if (!title || !list || !wide) {
+	if (!title || !list) {
 		fail(result, "Cannot allocate the window title");
 		goto done;
 	}
@@ -994,7 +796,7 @@ METHOD(open_window) {
 		if (!order || !*order || !strcmp(order, "auto")) order = default_order;
 	}
 	close_device();
-	if (!open_device((int)w, (int)h, wide, order, (int)flags)) {
+	if (!open_device((int)w, (int)h, title, order, (int)flags)) {
 		set_bool(result, 0);
 		goto done;
 	}
@@ -1003,7 +805,6 @@ METHOD(open_window) {
 done:
 	free(title);
 	free(list);
-	free(wide);
 }
 
 METHOD(close_window) {
@@ -1016,8 +817,6 @@ METHOD(create_window) {
 	FZInt w = as_int(args[0]), h = as_int(args[1]), flags = as_int(args[3]), owner_id = as_int(args[4]);
 	Win *owner = owner_id ? win_by_id(owner_id) : NULL, *win;
 	char *title, reason[256];
-	WCHAR *wide;
-	RECT rect;
 	int length;
 	set_int(result, 0);
 	if (!backend) {
@@ -1033,28 +832,22 @@ METHOD(create_window) {
 		return;
 	}
 	title = copy_string(args[2], &length);
-	wide = title ? widen(title) : NULL;
-	win = wide ? make_window((int)w, (int)h, wide, (int)flags, owner) : NULL;
+	win = title ? make_window((int)w, (int)h, title, (int)flags, owner) : NULL;
 	free(title);
-	free(wide);
 	if (!win) {
-		set_error("Cannot create the window (error %lu)", GetLastError());
+		set_error("Cannot create the window (error %lu)", rd_sys_last_error());
 		return;
 	}
-	/* Windows may have made it another size. */
-	if (GetClientRect(win->hwnd, &rect) && rect.right > 0 && rect.bottom > 0) {
-		win->width = rect.right;
-		win->height = rect.bottom;
-	}
+	rd_sys_get_size(win); /* the system may have made it another size */
 	reason[0] = 0;
-	win->target = backend->window_create(win->hwnd, win->width, win->height, reason);
+	win->target = backend->window_create(win->handle, win->width * win->scale, win->height * win->scale, reason);
 	if (!win->target) {
 		destroy_win(win);
 		set_error("The %s backend cannot draw in another window. %s", backend->name, reason);
 		return;
 	}
 	set_int(result, win->id);
-	if (!(flags & FLAG_HIDDEN)) win_show(win);
+	if (!(flags & FLAG_HIDDEN)) rd_sys_show(win);
 }
 
 /* destroy_window(id): closes a window made by create_window, and those it owns. */
@@ -1089,183 +882,91 @@ static int need_window(FZVariantPtr result) {
 	return 0;
 }
 
-/* How far the frame goes past the client area on each side (left and top are negative). */
-static RECT frame_of(HWND hwnd) {
-	RECT rect = {0, 0, 0, 0};
-	AdjustWindowRect(&rect, (DWORD)GetWindowLong(hwnd, GWL_STYLE), FALSE);
-	return rect;
-}
-
-/* resize_window(width, height): the drawing area. Windows may limit it: see get_width. */
+/* resize_window(width, height): the drawing area. The system may limit it: see get_width. */
 METHOD(resize_window) {
 	FZInt w = as_int(args[0]), h = as_int(args[1]);
-	RECT frame;
 	if (!need_window(result)) return;
 	if (w < 1 || w > 16384 || h < 1 || h > 16384) {
 		fail(result, "Window dimensions must be from 1 to 16384");
 		return;
 	}
-	frame = frame_of(window);
-	set_bool(result, SetWindowPos(window, NULL, 0, 0, (int)w + frame.right - frame.left, (int)h + frame.bottom - frame.top,
-			SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0);
+	set_bool(result, rd_sys_resize(selected, (int)w, (int)h));
 }
 
 /* move_window(x, y): the drawing area's top-left corner, on the screen. */
 METHOD(move_window) {
-	RECT frame;
 	if (!need_window(result)) return;
-	frame = frame_of(window);
-	set_bool(result, SetWindowPos(window, NULL, (int)as_int(args[0]) + frame.left, (int)as_int(args[1]) + frame.top, 0, 0,
-			SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != 0);
+	set_bool(result, rd_sys_move(selected, (int)as_int(args[0]), (int)as_int(args[1])));
 }
 
-/* get_window_position(): [x, y], as move_window takes them. */
-METHOD(get_window_position) {
-	POINT p = {0, 0};
-	FZVariantPtr value;
-	set_array(result);
-	if (!window) return;
-	ClientToScreen(window, &p);
-	value = new_variant();
-	set_int(value, p.x);
-	array_append(result, value);
-	set_int(value, p.y);
-	array_append(result, value);
-	destroy_variant(value);
-}
-
-/* center_window(over = 0): over another window or, with 0, on its screen; kept on the screen. */
-METHOD(center_window) {
-	FZInt over = as_int(args[0]);
-	Win *other = over ? win_by_id(over) : NULL;
-	MONITORINFO monitor;
-	RECT area, rect;
-	int w, h, x, y;
-	if (!need_window(result)) return;
-	if (over && !other) {
-		fail(result, "There is no such window");
-		return;
-	}
-	monitor.cbSize = sizeof(monitor);
-	if (!GetWindowRect(window, &rect) ||
-			!GetMonitorInfo(MonitorFromWindow(other ? other->hwnd : window, MONITOR_DEFAULTTONEAREST), &monitor)) {
-		fail(result, "Cannot find the window's screen");
-		return;
-	}
-	area = monitor.rcWork;
-	/* A minimized window has no place to be over. */
-	if (other && !IsIconic(other->hwnd)) GetWindowRect(other->hwnd, &area);
-	w = rect.right - rect.left;
-	h = rect.bottom - rect.top;
-	x = area.left + (area.right - area.left - w) / 2;
-	y = area.top + (area.bottom - area.top - h) / 2;
-	if (x + w > monitor.rcWork.right) x = monitor.rcWork.right - w;
-	if (y + h > monitor.rcWork.bottom) y = monitor.rcWork.bottom - h;
-	if (x < monitor.rcWork.left) x = monitor.rcWork.left;
-	if (y < monitor.rcWork.top) y = monitor.rcWork.top;
-	set_bool(result, SetWindowPos(window, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != 0);
-}
-
-/* get_screen_rect(x, y): [x, y, width, height] of the screen nearest to a point, without the taskbar. */
-METHOD(get_screen_rect) {
-	MONITORINFO monitor;
-	POINT p;
-	LONG values[4];
-	FZVariantPtr value;
+static void return_ints(FZVariantPtr result, const int *values, int count) {
+	FZVariantPtr value = new_variant();
 	int i;
-	p.x = (LONG)as_int(args[0]);
-	p.y = (LONG)as_int(args[1]);
-	monitor.cbSize = sizeof(monitor);
-	set_array(result);
-	if (!GetMonitorInfo(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &monitor)) return;
-	values[0] = monitor.rcWork.left;
-	values[1] = monitor.rcWork.top;
-	values[2] = monitor.rcWork.right - monitor.rcWork.left;
-	values[3] = monitor.rcWork.bottom - monitor.rcWork.top;
-	value = new_variant();
-	for (i = 0; i < 4; ++i) {
+	for (i = 0; i < count; ++i) {
 		set_int(value, values[i]);
 		array_append(result, value);
 	}
 	destroy_variant(value);
 }
 
+/* get_window_position(): [x, y], as move_window takes them. */
+METHOD(get_window_position) {
+	int at[2];
+	set_array(result);
+	if (!selected) return;
+	rd_sys_position(selected);
+	at[0] = selected->x;
+	at[1] = selected->y;
+	return_ints(result, at, 2);
+}
+
+/* center_window(over = 0): over another window or, with 0, on its screen; kept on the screen. */
+METHOD(center_window) {
+	FZInt over = as_int(args[0]);
+	Win *other = over ? win_by_id(over) : NULL;
+	if (!need_window(result)) return;
+	if (over && !other) fail(result, "There is no such window");
+	else if (!rd_sys_center(selected, other)) fail(result, "Cannot find the window's screen");
+	else set_bool(result, 1);
+}
+
+/* get_screen_rect(x, y): [x, y, width, height] of the screen nearest to a point, without the
+ * taskbar, or the menu bar and Dock. */
+METHOD(get_screen_rect) {
+	int rect[4];
+	set_array(result);
+	if (rd_sys_screen_rect((int)as_int(args[0]), (int)as_int(args[1]), rect)) return_ints(result, rect, 4);
+}
+
 /* shape_window(rgb): cuts the pixels of that color, in the frame drawn so far, out of the window:
  * for the corners of a rounded menu. Drawing without such pixels makes it whole again. */
 METHOD(shape_window) {
-	unsigned char *rgb, key[3], *p;
-	RGNDATA *data;
-	RECT *rects;
-	HRGN region;
+	unsigned char *rgb, key[3];
 	FZInt color = as_int(args[0]);
-	int x, y, count = 0, capacity = 0, cut = 0;
+	int w = width * pixel_scale, h = height * pixel_scale;
 	if (!need_window(result)) return;
 	key[0] = (unsigned char)(color >> 16);
 	key[1] = (unsigned char)(color >> 8);
 	key[2] = (unsigned char)color;
-	rgb = (unsigned char *)malloc((size_t)width * height * 3);
-	if (!rgb || !backend->read_pixels(0, 0, width, height, rgb)) {
-		free(rgb);
-		fail(result, "Cannot read the pixels");
-		return;
-	}
-	data = NULL;
-	for (y = 0, p = rgb; y < height; ++y) {
-		for (x = 0; x < width;) {
-			int from;
-			while (x < width && !memcmp(p + x * 3, key, 3)) {
-				++x;
-				cut = 1;
-			}
-			from = x;
-			while (x < width && memcmp(p + x * 3, key, 3)) ++x;
-			if (x == from) continue;
-			if (count == capacity) {
-				RGNDATA *grown;
-				capacity = capacity ? capacity * 2 : height + 64;
-				grown = (RGNDATA *)realloc(data, sizeof(RGNDATAHEADER) + sizeof(RECT) * (size_t)capacity);
-				if (!grown) {
-					free(data);
-					free(rgb);
-					fail(result, "Cannot allocate the window's shape");
-					return;
-				}
-				data = grown;
-			}
-			rects = (RECT *)data->Buffer;
-			SetRect(&rects[count++], from, y, x, y + 1);
-		}
-		p += width * 3;
-	}
+	rgb = (unsigned char *)malloc((size_t)w * h * 3);
+	if (!rgb || !backend->read_pixels(0, 0, w, h, rgb)) fail(result, "Cannot read the pixels");
+	else if (!rd_sys_shape(selected, rgb, w, h, key)) fail(result, "Cannot shape the window");
+	else set_bool(result, 1);
 	free(rgb);
-	region = NULL;
-	if (cut && count) {
-		data->rdh.dwSize = sizeof(RGNDATAHEADER);
-		data->rdh.iType = RDH_RECTANGLES;
-		data->rdh.nCount = (DWORD)count;
-		data->rdh.nRgnSize = 0;
-		SetRect(&data->rdh.rcBound, 0, 0, width, height);
-		region = ExtCreateRegion(NULL, sizeof(RGNDATAHEADER) + sizeof(RECT) * (DWORD)count, data);
-	}
-	free(data);
-	set_bool(result, SetWindowRgn(window, region, TRUE) != 0); /* the window owns the region now */
 }
 
 /* show_window(shown): showing a window also brings it to the front. */
 METHOD(show_window) {
 	if (!need_window(result)) return;
-	if (as_bool(args[0])) {
-		win_show(selected);
-	} else {
-		ShowWindow(window, SW_HIDE);
-	}
+	if (as_bool(args[0])) rd_sys_show(selected);
+	else rd_sys_hide(selected);
 	set_bool(result, 1);
 }
 
 /* enable_window(enabled): a disabled window gets no mouse or keyboard input, as under a dialog. */
 METHOD(enable_window) {
 	if (!need_window(result)) return;
-	EnableWindow(window, as_bool(args[0]) ? TRUE : FALSE);
+	rd_sys_enable(selected, as_bool(args[0]) ? 1 : 0);
 	set_bool(result, 1);
 }
 
@@ -1276,17 +977,14 @@ METHOD(is_open) {
 METHOD(set_title) {
 	int length;
 	char *title;
-	WCHAR *wide;
-	if (!window) {
+	if (!selected) {
 		fail(result, "Open a window before setting its title");
 		return;
 	}
 	title = copy_string(args[0], &length);
-	wide = title ? widen(title) : NULL;
-	if (!wide) fail(result, "Cannot allocate the window title");
-	else set_bool(result, SetWindowTextW(window, wide) != 0);
+	if (!title) fail(result, "Cannot allocate the window title");
+	else set_bool(result, rd_sys_set_title(selected, title));
 	free(title);
-	free(wide);
 }
 
 METHOD(get_backend) {
@@ -1345,15 +1043,11 @@ METHOD(get_height) {
 }
 
 METHOD(poll_event) {
-	MSG msg;
 	Event e;
 	FZVariantPtr key, value;
 	char name[16];
-	if (!window) return;
-	while (queue_count < QUEUE_SIZE && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-		TranslateMessage(&msg);
-		DispatchMessageW(&msg);
-	}
+	if (!selected) return;
+	rd_sys_pump();
 	do {
 		if (!queue_count) return;
 		e = queue[queue_head];
@@ -1410,86 +1104,37 @@ METHOD(poll_event) {
 METHOD(wait_events) {
 	FZInt ms = as_int(args[0]);
 	if (ms < 0 || ms > INT_MAX) ms = 0;
-	if (!queue_count) MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)ms, QS_ALLINPUT);
+	if (!queue_count) rd_sys_wait((int)ms);
 }
 
 /* set_cursor(shape): the mouse pointer over the selected window, numbered as Godot's CursorShape. */
 METHOD(set_cursor) {
-	static const LPCTSTR shapes[] = {
-		IDC_ARROW, IDC_IBEAM, MAKEINTRESOURCE(32649) /* IDC_HAND */, IDC_CROSS, IDC_WAIT, IDC_APPSTARTING, IDC_ARROW,
-		IDC_ARROW, IDC_NO, IDC_SIZENS, IDC_SIZEWE, IDC_SIZENESW, IDC_SIZENWSE, IDC_SIZEALL, IDC_SIZENS, IDC_SIZEWE,
-		IDC_HELP
-	};
 	FZInt shape = as_int(args[0]);
-	HCURSOR cursor;
-	if (shape < 0 || shape >= (FZInt)(sizeof(shapes) / sizeof(shapes[0]))) {
+	if (shape < 0 || shape >= RD_CURSOR_COUNT) {
 		fail(result, "Unknown cursor shape");
 		return;
 	}
-	cursor = LoadCursor(NULL, shapes[shape]);
-	if (!cursor) cursor = LoadCursor(NULL, IDC_ARROW);
-	if (selected) selected->cursor = cursor;
-	else new_cursor = cursor;
-	if (selected && selected->tracking_leave) SetCursor(cursor);
+	rd_sys_set_cursor(selected, (int)shape);
 	set_bool(result, 1);
 }
 
 METHOD(set_clipboard) {
-	int length, ok = 0;
+	int length;
 	char *text = copy_string(args[0], &length);
-	WCHAR *wide = text ? widen(text) : NULL;
-	if (wide) {
-		size_t bytes = (wcslen(wide) + 1) * sizeof(WCHAR);
-		HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-		if (memory) {
-			memcpy(GlobalLock(memory), wide, bytes);
-			GlobalUnlock(memory);
-			if (OpenClipboard(window)) {
-				EmptyClipboard();
-				ok = SetClipboardData(CF_UNICODETEXT, memory) != NULL;
-				CloseClipboard();
-			}
-			if (!ok) GlobalFree(memory);
-		}
-	}
-	free(wide);
-	free(text);
-	if (ok) set_bool(result, 1);
+	if (text && rd_sys_set_clipboard(selected, text)) set_bool(result, 1);
 	else fail(result, "Cannot write to the clipboard");
+	free(text);
 }
 
 METHOD(get_clipboard) {
-	HANDLE memory;
-	set_string(result, "", 0);
-	if (!OpenClipboard(window)) return;
-	memory = GetClipboardData(CF_UNICODETEXT);
-	if (memory) {
-		const WCHAR *wide = (const WCHAR *)GlobalLock(memory);
-		int n = wide ? WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL) : 0;
-		char *text = n > 0 ? (char *)malloc((size_t)n) : NULL;
-		if (text) {
-			WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, n, NULL, NULL);
-			set_string(result, text, n - 1);
-			free(text);
-		}
-		if (wide) GlobalUnlock(memory);
-	}
-	CloseClipboard();
+	char *text = rd_sys_get_clipboard(selected);
+	set_string(result, text ? text : "", -1);
+	free(text);
 }
 
-/* Whether Windows 10 and later are set to dark apps; false on older ones. */
+/* Whether the system is set to dark apps (Windows 10 and macOS 10.14, and later). */
 METHOD(is_dark_mode) {
-	HKEY key;
-	DWORD light = 1, size = sizeof(light), type = 0;
-	if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0,
-				KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
-		if (RegQueryValueExW(key, L"AppsUseLightTheme", NULL, &type, (BYTE *)&light, &size) != ERROR_SUCCESS ||
-				type != REG_DWORD) {
-			light = 1;
-		}
-		RegCloseKey(key);
-	}
-	set_bool(result, light == 0);
+	set_bool(result, rd_sys_is_dark());
 }
 
 METHOD(present) {
@@ -1498,13 +1143,28 @@ METHOD(present) {
 	else set_bool(result, 1);
 }
 
+/* Reads a rectangle of the frame, in the window's units: one pixel for each. */
+static int read_rect(int x, int y, int w, int h, unsigned char *rgb) {
+	int k = pixel_scale, i, j, ok;
+	unsigned char *all;
+	if (k == 1) return backend->read_pixels(x, y, w, h, rgb);
+	all = (unsigned char *)malloc((size_t)w * k * h * k * 3);
+	ok = all && backend->read_pixels(x * k, y * k, w * k, h * k, all);
+	for (j = 0; ok && j < h; ++j) {
+		const unsigned char *row = all + (size_t)j * k * w * k * 3;
+		for (i = 0; i < w; ++i, rgb += 3) memcpy(rgb, row + i * k * 3, 3);
+	}
+	free(all);
+	return ok;
+}
+
 METHOD(get_pixel) {
 	FZInt x = as_int(args[0]), y = as_int(args[1]);
 	set_int(result, -1);
 	if (!backend) set_error("Open a window before reading pixels");
 	else if (x >= 0 && y >= 0 && x < width && y < height) {
 		unsigned char p[3];
-		if (backend->read_pixels((int)x, (int)y, 1, 1, p)) set_int(result, (p[0] << 16) | (p[1] << 8) | p[2]);
+		if (read_rect((int)x, (int)y, 1, 1, p)) set_int(result, (p[0] << 16) | (p[1] << 8) | p[2]);
 	}
 }
 
@@ -1521,16 +1181,13 @@ METHOD(read_pixels) {
 		return;
 	}
 	rgb = (unsigned char *)malloc((size_t)w * (size_t)h * 3);
-	if (rgb && backend->read_pixels((int)x, (int)y, (int)w, (int)h, rgb)) set_string(result, (const char *)rgb, (int)(w * h * 3));
+	if (rgb && read_rect((int)x, (int)y, (int)w, (int)h, rgb)) set_string(result, (const char *)rgb, (int)(w * h * 3));
 	else set_error("Cannot read the pixels");
 	free(rgb);
 }
 
 METHOD(get_ticks) {
-	LARGE_INTEGER now;
-	QueryPerformanceCounter(&now);
-	set_int(result, clock_rate.QuadPart ? (FZInt)((now.QuadPart - clock_start.QuadPart) * 1000 / clock_rate.QuadPart)
-			: (FZInt)GetTickCount());
+	set_int(result, (FZInt)rd_sys_ticks());
 }
 
 METHOD(delay) {
@@ -1539,7 +1196,7 @@ METHOD(delay) {
 		fail(result, "Delay must be between 0 and 2147483647 milliseconds");
 		return;
 	}
-	Sleep((DWORD)ms);
+	rd_sys_sleep((int)ms);
 	set_bool(result, 1);
 }
 
@@ -1713,6 +1370,71 @@ static void set_vertex(RdVertex *v, float x, float y, float z, RdColor color, fl
 	v->v = tv;
 }
 
+/* A line is one pixel wide in every API, which is a hair on a Retina display. There, lines are drawn
+ * as rectangles one unit wide on the screen, made in the space of the vertices. */
+#define LINES_AT_ONCE 256
+
+static void draw_wide_lines(const RdState *line_state, const RdVertex *v, int count, const unsigned short *indices,
+		int index_count) {
+	static const int corners[6] = {0, 1, 2, 2, 1, 3};
+	RdVertex quads[LINES_AT_ONCE * 6];
+	RdState s = *line_state;
+	float mv[16], inv[9], half_x, half_y, near_z;
+	int total = (indices && index_count ? index_count : count) / 2, n = 0, i, k, c;
+	if (width <= 0 || height <= 0) return;
+	m_multiply(mv, s.view, s.model);
+	m_normal(inv, mv); /* the inverse's transpose: rows and columns are swapped below */
+	half_x = 1 / ((float)width * s.projection[0]);
+	half_y = 1 / ((float)height * s.projection[5]);
+	/* Just in front of the eye, where a perspective line's direction can still be told. */
+	near_z = s.projection[11] != 0 ? s.projection[14] / (s.projection[10] - 1) : 0;
+	s.cull = RD_CULL_NONE;
+	for (i = 0; i < total; ++i) {
+		const RdVertex *ends[2];
+		float p[2][3], q[2][3], w[2], dx, dy, length;
+		RdVertex out[4];
+		for (k = 0; k < 2; ++k) {
+			ends[k] = &v[indices && index_count ? indices[i * 2 + k] : i * 2 + k];
+			for (c = 0; c < 3; ++c) {
+				p[k][c] = q[k][c] = mv[c] * ends[k]->x + mv[4 + c] * ends[k]->y + mv[8 + c] * ends[k]->z + mv[12 + c];
+			}
+			w[k] = s.projection[11] != 0 ? -p[k][2] : 1;
+		}
+		if (s.projection[11] != 0) {
+			if (p[0][2] > -near_z && p[1][2] > -near_z) continue;
+			for (k = 0; k < 2; ++k) {
+				if (p[k][2] > -near_z) {
+					float t = (-near_z - p[k][2]) / (p[1 - k][2] - p[k][2]);
+					for (c = 0; c < 3; ++c) q[k][c] = p[k][c] + (p[1 - k][c] - p[k][c]) * t;
+				}
+			}
+			for (k = 0; k < 2; ++k) {
+				q[k][0] /= -q[k][2];
+				q[k][1] /= -q[k][2];
+			}
+		}
+		dx = (q[1][0] - q[0][0]) / half_x;
+		dy = (q[1][1] - q[0][1]) / half_y;
+		length = (float)sqrt(dx * dx + dy * dy);
+		if (length < 1e-6f) continue;
+		for (k = 0; k < 4; ++k) {
+			float side = k & 1 ? 1.0f : -1.0f, ox, oy;
+			ox = -dy / length * side * half_x * w[k >> 1];
+			oy = dx / length * side * half_y * w[k >> 1];
+			out[k] = *ends[k >> 1];
+			out[k].x += inv[0] * ox + inv[1] * oy;
+			out[k].y += inv[3] * ox + inv[4] * oy;
+			out[k].z += inv[6] * ox + inv[7] * oy;
+		}
+		for (k = 0; k < 6; ++k) quads[n++] = out[corners[k]];
+		if (n == LINES_AT_ONCE * 6) {
+			backend->draw(&s, RD_TRIANGLES, NULL, quads, n, NULL, 0);
+			n = 0;
+		}
+	}
+	if (n) backend->draw(&s, RD_TRIANGLES, NULL, quads, n, NULL, 0);
+}
+
 static void draw_vertices(int primitive, const RdVertex *v, int count, const unsigned short *indices, int index_count,
 		Texture *texture, FZVariantPtr result) {
 	RdState s;
@@ -1725,7 +1447,8 @@ static void draw_vertices(int primitive, const RdVertex *v, int count, const uns
 			return;
 		}
 	}
-	backend->draw(&s, primitive, NULL, v, count, indices, index_count);
+	if (primitive == RD_LINES && pixel_scale > 1) draw_wide_lines(&s, v, count, indices, index_count);
+	else backend->draw(&s, primitive, NULL, v, count, indices, index_count);
 	set_bool(result, 1);
 }
 
@@ -1886,6 +1609,11 @@ METHOD(draw_mesh) {
 			return;
 		}
 	}
+	if (m->primitive == RD_LINES && pixel_scale > 1) {
+		draw_wide_lines(&s, m->vertices, m->vertex_count, m->indices, m->index_count);
+		set_bool(result, 1);
+		return;
+	}
 	handle = mesh_handle(m);
 	if (!handle) {
 		set_bool(result, 0);
@@ -1901,7 +1629,8 @@ typedef struct {
 	unsigned codepoint;
 	int used;
 	short x, y; /* in the atlas */
-	short width, height, left, top, advance;
+	short width, height, left, top; /* in pixels */
+	short advance; /* in the window's units */
 	unsigned atlas_serial; /* the atlas filling the bitmap is in */
 } Glyph;
 
@@ -1910,6 +1639,7 @@ typedef struct {
 typedef struct {
 	RdFont *font;
 	int ascent, descent;
+	int scale; /* of the window the glyphs in the atlas are for */
 	Texture *atlas;
 	unsigned serial;
 	int pen_x, pen_y, row_height;
@@ -1995,7 +1725,7 @@ static Glyph *get_glyph(Font *f, unsigned codepoint, int need_bitmap, int *full)
 	if ((f->count + 1) * 4 > f->capacity * 3 && !grow_glyphs(f)) return NULL;
 	g = glyph_slot(f, codepoint);
 	if (g->used && (!need_bitmap || !g->width || g->atlas_serial == f->serial)) return g;
-	if (!rd_font_glyph(f->font, codepoint, &r)) return NULL;
+	if (!rd_font_glyph(f->font, codepoint, f->scale, &r)) return NULL;
 	if (!g->used) {
 		g->used = 1;
 		g->codepoint = codepoint;
@@ -2061,7 +1791,6 @@ METHOD(load_font) {
 	FZInt size = as_int(args[1]), weight = as_int(args[2]);
 	int length, is_file;
 	char *source;
-	WCHAR *family = NULL;
 	char message[256];
 	FZObjectPtr object;
 	Font *f;
@@ -2076,12 +1805,10 @@ METHOD(load_font) {
 		return;
 	}
 	is_file = length > 12 && (!memcmp(source, "\0\1\0\0", 4) || !memcmp(source, "OTTO", 4) || !memcmp(source, "true", 4));
-	if (!is_file) family = widen(source);
 	message[0] = 0;
-	font = is_file || family ? rd_font_open(family, is_file ? (unsigned char *)source : NULL, length, (int)size,
-			(int)weight, as_bool(args[3]) ? 1 : 0, message) : NULL;
+	font = rd_font_open(is_file ? NULL : source, is_file ? (unsigned char *)source : NULL, length, (int)size, (int)weight,
+			as_bool(args[3]) ? 1 : 0, message);
 	free(source);
-	free(family);
 	if (!font) {
 		set_error("%s", message[0] ? message : "Cannot load the font");
 		return;
@@ -2097,6 +1824,7 @@ METHOD(load_font) {
 		return;
 	}
 	f->font = font;
+	f->scale = pixel_scale;
 	rd_font_metrics(font, &f->ascent, &f->descent);
 }
 
@@ -2178,6 +1906,7 @@ METHOD(draw_text) {
 		text_capacity = length;
 	}
 	end = text + length;
+	if (f->scale != pixel_scale && atlas_reset(f, f->atlas->width)) f->scale = pixel_scale;
 	/* Put every glyph in the atlas first: filling it moves them. */
 	for (attempt = 0; attempt < 6; ++attempt) {
 		full = 0;
@@ -2198,18 +1927,18 @@ METHOD(draw_text) {
 	}
 	for (p = text; p < end;) {
 		Glyph *g = glyph_slot(f, next_codepoint(&p, end));
-		float x0, y0, x1, y1, u, v, k = 1.0f / f->atlas->width;
+		float x0, y0, x1, y1, u, v, px = (float)f->scale, k = px / f->atlas->width;
 		RdVertex *q = text_vertices + quads * 4;
 		int i;
 		if (!g->used) continue;
-		x0 = pen + g->left;
-		y0 = base - g->top;
-		x1 = x0 + g->width;
-		y1 = y0 + g->height;
+		x0 = pen + g->left / px;
+		y0 = base - g->top / px;
+		x1 = x0 + g->width / px;
+		y1 = y0 + g->height / px;
 		pen += g->advance;
 		if (!g->width || g->atlas_serial != f->serial || x1 <= left || x0 >= right || y1 <= top_ || y0 >= bottom) continue;
-		u = g->x - x0; /* texture x = screen x + u */
-		v = g->y - y0;
+		u = g->x / px - x0; /* texture x = (screen x + u) * px */
+		v = g->y / px - y0;
 		if (x0 < left) x0 = left;
 		if (y0 < top_) y0 = top_;
 		if (x1 > right) x1 = right;
@@ -2790,8 +2519,7 @@ static void initialize(void *library, FZInitializationLevel level_) {
 	FZClassCreationInfo cls;
 	size_t i;
 	if (level_ != FZ_INITIALIZATION_CORE) return;
-	QueryPerformanceFrequency(&clock_rate);
-	QueryPerformanceCounter(&clock_start);
+	rd_sys_ticks(); /* counts from now */
 	memset(&cls, 0, sizeof(cls));
 	cls.is_abstract = 1;
 	if (!register_class(library, "Renderer", "Object", &cls)) return;
@@ -2817,8 +2545,7 @@ static void initialize(void *library, FZInitializationLevel level_) {
 static void deinitialize(void *library, FZInitializationLevel level_) {
 	if (level_ != FZ_INITIALIZATION_CORE) return;
 	close_device();
-	if (class_registered) UnregisterClassW(window_class, rd_module);
-	class_registered = 0;
+	rd_sys_shutdown();
 	free(text_vertices);
 	free(text_indices);
 	text_vertices = NULL;

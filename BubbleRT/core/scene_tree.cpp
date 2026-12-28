@@ -5,15 +5,26 @@
 
 #include <algorithm>
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <time.h>
+#include <unistd.h>
+#endif
 
 double SceneTree::get_ticks_msec() {
+#ifdef _WIN32
 	LARGE_INTEGER rate, now;
 	if (!QueryPerformanceFrequency(&rate) || !rate.QuadPart || !QueryPerformanceCounter(&now)) {
 		return GetTickCount();
 	}
 	return (double)now.QuadPart * 1000.0 / (double)rate.QuadPart;
+#else
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (double)now.tv_sec * 1000.0 + (double)now.tv_nsec / 1000000.0;
+#endif
 }
 
 SceneTree::SceneTree() :
@@ -188,7 +199,11 @@ int SceneTree::run() {
 			if (root && root->has_method("wait_events")) {
 				root->call("wait_events", (int)left);
 			} else {
+#ifdef _WIN32
 				Sleep((DWORD)left);
+#else
+				usleep((useconds_t)(left * 1000));
+#endif
 			}
 		}
 	}

@@ -2,7 +2,7 @@
 // packaging code, the Lua bindings (tests/lua/*.lua) and building and running the sample
 // projects in tests/projects.
 //
-//   bubblert_tests.exe <path to the tests folder>
+//   bubblert_tests <path to the tests folder>
 
 #include "../BubbleRT/core/class_db.h"
 #include "../BubbleRT/core/engine.h"
@@ -26,7 +26,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef __APPLE__
+#define SAMPLE_PKG "libsample_pkg.dylib"
+#else
+#define SAMPLE_PKG "sample_pkg.dll"
+#endif
+
 static int checks = 0, failures = 0;
+
+static void set_env(const char *p_name, const String &p_value) {
+#ifdef _WIN32
+	_putenv((String(p_name) + "=" + p_value).c_str());
+#else
+	setenv(p_name, p_value.c_str(), 1);
+#endif
+}
 
 #define CHECK(m_cond)                                                          \
 	do {                                                                       \
@@ -300,21 +314,33 @@ static int run_lua_tests(const String &p_dir) {
 static void test_extension_config() {
 	NativeExtensionConfig c;
 	String msg;
-	CHECK(c.parse("; comment\n[configuration]\nentry_symbol = \"init\"\ncompatibility_minimum = \"1.0\"\n"
-				  "[libraries]\nwindows = \"any.dll\"\nwindows.x86_32 = \"x86.dll\"\nlinux.x86_64 = \"libx.so\"\n"
-				  "windows.x86_64 = \"x64.dll\"\n[dependencies]\nwindows = [\"a.dll\", \"b.dll\"]\n",
+#ifdef __APPLE__
+#define THIS_OS "macos"
+#define OTHER_OS "windows"
+#else
+#define THIS_OS "windows"
+#define OTHER_OS "macos"
+#endif
+	std::vector<String> tags;
+	NativeExtensionConfig::get_features(tags);
+	CHECK(tags.size() == 3 && tags[0] == THIS_OS);
+	const char *arch = tags[1].c_str();
+	CHECK(c.parse(vformat("; comment\n[configuration]\nentry_symbol = \"init\"\ncompatibility_minimum = \"1.0\"\n"
+				  "[libraries]\n" THIS_OS " = \"any.lib\"\n" OTHER_OS ".%s = \"other.lib\"\nlinux.x86_64 = \"libx.so\"\n"
+				  THIS_OS ".%s = \"this.lib\"\n" THIS_OS ".mips = \"mips.lib\"\n"
+				  "[dependencies]\n" THIS_OS " = [\"a.lib\", \"b.lib\"]\n", arch, arch),
 				  msg) == OK);
 	CHECK_EQ(c.entry_symbol, "init");
 	CHECK_EQ(c.compatibility_minimum, "1.0");
-	CHECK_EQ(c.library, sizeof(void *) == 8 ? "x64.dll" : "x86.dll"); // the best-matching tags win
+	CHECK_EQ(c.library, "this.lib"); // the best-matching tags win
 	CHECK_EQ((int)c.dependencies.size(), 2);
-	CHECK_EQ(c.dependencies[1], "b.dll");
+	CHECK_EQ(c.dependencies[1], "b.lib");
 
 	NativeExtensionConfig none;
 	CHECK(none.parse("[configuration]\nentry_symbol = \"init\"\n[libraries]\nlinux = \"x.so\"\n", msg) == OK);
 	CHECK(none.library.empty());
 	NativeExtensionConfig bad;
-	CHECK(bad.parse("[libraries]\nwindows = \"x.dll\"\n", msg) == ERR_PARSE_ERROR); // no entry_symbol
+	CHECK(bad.parse("[libraries]\n" THIS_OS " = \"x.lib\"\n", msg) == ERR_PARSE_ERROR); // no entry_symbol
 	CHECK(bad.parse("[configuration\n", msg) == ERR_PARSE_ERROR);
 }
 
@@ -627,7 +653,7 @@ int main(int argc, char **argv) {
 	register_core_types();
 	register_extension_types();
 	// The sample extension, built into test_extensions next to this program, is installed.
-	_putenv((String("BUBBLERT_EXTENSIONS=") + fs_get_exe_dir() + "/test_extensions").c_str());
+	set_env("BUBBLERT_EXTENSIONS", fs_get_exe_dir() + "/test_extensions");
 	NativeExtensionManager::load_installed();
 	NativeExtensionManager::initialize_extensions(FZ_INITIALIZATION_CORE);
 	register_lua_script_types();
@@ -641,7 +667,7 @@ int main(int argc, char **argv) {
 	String tmp = fs_absolute(tests + "/../build/test-output");
 	fs_make_dir(tmp);
 	// user:// for the sample apps.
-	_putenv((String("BUBBLERT_USER_DIR=") + tmp + "/user").c_str());
+	set_env("BUBBLERT_USER_DIR", tmp + "/user");
 
 	test_variant();
 	test_containers();
@@ -669,7 +695,7 @@ int main(int argc, char **argv) {
 	test_source_dir(tests + "/projects", tmp);
 
 	// An app package with its own extension: hello_ext, with the Pkg build of the sample.
-	String pkg_dll = fs_get_exe_dir() + "/test_extensions/sample_pkg.dll";
+	String pkg_dll = fs_get_exe_dir() + "/test_extensions/" SAMPLE_PKG;
 	if (fs_file_exists(pkg_dll)) {
 		String dir = tmp + "/projects";
 		fs_remove_dir(dir + "/hello_ext");
@@ -677,7 +703,7 @@ int main(int argc, char **argv) {
 		String dll;
 		fs_read_file(pkg_dll, dll);
 		fs_make_dir(dir + "/hello_ext/assets/ext/bin");
-		fs_write_file(dir + "/hello_ext/assets/ext/bin/sample_pkg.dll", dll);
+		fs_write_file(dir + "/hello_ext/assets/ext/bin/" SAMPLE_PKG, dll);
 		Object *orphan = NULL;
 		ObjectID orphan_id;
 		{

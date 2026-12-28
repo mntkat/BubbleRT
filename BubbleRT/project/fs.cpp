@@ -13,6 +13,10 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <limits.h>
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 bool fs_read_file(const String &p_path, String &r_data) {
@@ -243,9 +247,18 @@ String fs_get_temp_dir() {
 }
 
 String fs_get_exe_dir() {
+#ifdef __APPLE__
+	char path[4096], real[PATH_MAX];
+	uint32_t size = sizeof(path);
+	if (_NSGetExecutablePath(path, &size) != 0) {
+		return ".";
+	}
+	return path_get_base_dir(String(realpath(path, real) ? real : path));
+#else
 	char buf[4096];
 	ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
 	return n > 0 ? path_get_base_dir(String(buf, n)) : String(".");
+#endif
 }
 
 #endif

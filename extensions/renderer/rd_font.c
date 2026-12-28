@@ -139,7 +139,7 @@ static HFONT make_font(const WCHAR *family, int size, int weight, int italic) {
 			CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, family);
 }
 
-RdFont *rd_font_open(const WCHAR *family, const unsigned char *data, int length, int size, int weight, int italic, char *error) {
+static RdFont *open_font(const WCHAR *family, const unsigned char *data, int length, int size, int weight, int italic, char *error) {
 	RdFont *f = (RdFont *)calloc(1, sizeof(RdFont));
 	if (!f) {
 		rd_set_error(error, "Cannot allocate the font");
@@ -172,6 +172,14 @@ RdFont *rd_font_open(const WCHAR *family, const unsigned char *data, int length,
 		SelectObject(f->dc, f->font);
 		GetTextMetricsW(f->dc, &f->metrics);
 	}
+	return f;
+}
+
+RdFont *rd_font_open(const char *family, const unsigned char *data, int length, int size, int weight, int italic, char *error) {
+	WCHAR *wide = family ? rd_widen(family) : NULL;
+	RdFont *f = NULL;
+	if (wide || data) f = open_font(wide, data, length, size, weight, italic, error);
+	free(wide);
 	return f;
 }
 
@@ -230,7 +238,7 @@ static void select_font_for(RdFont *f, WCHAR c) {
 	SelectObject(f->dc, f->font);
 }
 
-int rd_font_glyph(RdFont *f, unsigned codepoint, RdGlyph *out) {
+int rd_font_glyph(RdFont *f, unsigned codepoint, int scale, RdGlyph *out) {
 	static const MAT2 identity = {{0, 1}, {0, 0}, {0, 0}, {0, 1}};
 	GLYPHMETRICS gm;
 	/* GDI's outlines take UTF-16 units, so characters past U+FFFF show as U+FFFD. */
@@ -238,6 +246,7 @@ int rd_font_glyph(RdFont *f, unsigned codepoint, RdGlyph *out) {
 	DWORD bytes;
 	unsigned char *gray;
 	int pitch, x, y;
+	(void)scale; /* always 1 here */
 	memset(out, 0, sizeof(*out));
 	select_font_for(f, c);
 	memset(&gm, 0, sizeof(gm));

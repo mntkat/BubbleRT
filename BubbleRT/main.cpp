@@ -30,7 +30,7 @@ static const char *USAGE =
 		"  BubbleRT <app.fzx | file.fz | file.lua> [args...]\n"
 		"\n"
 		"options (before the command):\n"
-		"  --ext <file.fzext>   load a native extension (also: the extensions folder next to BubbleRT.exe)\n";
+		"  --ext <file.fzext>   load a native extension (also: the extensions folder next to BubbleRT)\n";
 
 static int cmd_build(int argc, char **argv) {
 	String project, output;

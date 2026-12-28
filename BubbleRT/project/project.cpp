@@ -269,7 +269,7 @@ Error ProjectBuilder::build(const String &p_project_path, const String &p_output
 	if (proj.language == "fizzle" && !proj.luabin.empty() && !has_flag(proj, "--no-check")) {
 		String compiler = fizzle_find_compiler();
 		if (compiler.empty()) {
-			print_line("Warning: skipping the fizzle type check: fizzle.lua was not found next to BubbleRT.exe (or in BUBBLERT_FIZZLE).");
+			print_line("Warning: skipping the fizzle type check: fizzle.lua was not found next to BubbleRT (or in BUBBLERT_FIZZLE).");
 		} else {
 			if (verbose) {
 				print_line("Type checking fizzle: " + proj.luabin);

@@ -173,8 +173,13 @@ Error AppHost::load(const String &p_app_path, const std::vector<String> &p_libra
 	// user:// is the app's own data folder.
 	String base = fs_get_env("BUBBLERT_USER_DIR");
 	if (base.empty()) {
+#ifdef __APPLE__
+		String home = fs_get_env("HOME");
+		base = home.empty() ? fs_get_exe_dir() + "/user" : home + "/Library/Application Support/BubbleRT";
+#else
 		String appdata = fs_get_env("APPDATA");
 		base = appdata.empty() ? fs_get_exe_dir() + "/user" : str_replace(appdata, "\\", "/") + "/BubbleRT";
+#endif
 	}
 	user_dir = str_replace(base, "\\", "/") + "/appdata/" + (header.name.empty() ? String("app") : header.name) + "/";
 	if (fs_make_dir(user_dir)) {

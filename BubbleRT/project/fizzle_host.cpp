@@ -37,7 +37,7 @@ bool fizzle_load(LuaRuntime &p_runtime, const String &p_compiler_path) {
 	ERR_FAIL_NULL_V(L, false);
 	String code;
 	if (p_compiler_path.empty() || !fs_read_file(p_compiler_path, code)) {
-		print_error("Cannot find the fizzle compiler (fizzle.lua). Put it next to BubbleRT.exe or set BUBBLERT_FIZZLE.");
+		print_error("Cannot find the fizzle compiler (fizzle.lua). Put it next to BubbleRT or set BUBBLERT_FIZZLE.");
 		return false;
 	}
 	std::vector<String> args;

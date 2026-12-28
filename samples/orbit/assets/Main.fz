@@ -1,6 +1,6 @@
 // A lit 3D scene with a 2D overlay, drawn by the Renderer extension.
 //
-//   1 2 3 4       switch to Direct3D 9, OpenGL 2.0, OpenGL ES 2.0 or OpenGL 1.1
+//   1 2 3 4       switch to Direct3D 9 (Metal on macOS), OpenGL 2.0, OpenGL ES 2.0 or OpenGL 1.1
 //   arrow keys    orbit the camera; mouse wheel zooms
 //   space         pause
 //   escape        quit
@@ -14,7 +14,7 @@ var LuaMath : Any = require("math");
 var LuaString : Any = require("string");
 var WIDTH := 640;
 var HEIGHT := 400;
-var BACKENDS := ["d3d9", "gl20", "gles2", "gl11"];
+var BACKENDS := Renderer.getBackends();
 
 // A two-color checkerboard, 8 squares across, as RGBA bytes.
 func checkerboard(size : Int, a : Int, b : Int) : RendererTexture {
@@ -74,8 +74,8 @@ while (running) {
 			if (key == "right") yaw += 10;
 			if (key == "up") pitch = LuaMath.min(80.0, pitch + 5);
 			if (key == "down") pitch = LuaMath.max(5.0, pitch - 5);
-			var choice := BACKENDS.indexOf(key == "1" ? "d3d9" : key == "2" ? "gl20" : key == "3" ? "gles2" : key == "4" ? "gl11" : "");
-			if (choice >= 0) {
+			var choice := ["1", "2", "3", "4"].indexOf(key);
+			if (choice >= 0 && choice < BACKENDS.length) {
 				try {
 					open(BACKENDS[choice]);
 				} catch (e) {

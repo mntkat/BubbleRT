@@ -47,7 +47,7 @@ FZ_VARIANT_CASTER(short, Variant::INT, (short)v.as_int())
 FZ_VARIANT_CASTER(unsigned short, Variant::INT, (unsigned short)v.as_int())
 FZ_VARIANT_CASTER(int, Variant::INT, (int)v.as_int())
 FZ_VARIANT_CASTER(unsigned int, Variant::INT, (unsigned int)v.as_int())
-#ifdef _MSC_VER
+#if defined(_MSC_VER) || defined(__APPLE__)
 FZ_VARIANT_CASTER(long, Variant::INT, (long)v.as_int())
 FZ_VARIANT_CASTER(unsigned long, Variant::INT, (unsigned long)v.as_int())
 #endif
