@@ -1,0 +1,1275 @@
+// Physics for 3D scenes, by the Box3D extension, with libsunaba's component names: bodies, areas that
+// tell what is in them, their shapes, and ray casts.
+//
+// A body or area has the shapes on its object and on the objects below it, up to the next body. The scene's
+// physics advances after every onPhysicsUpdate.
+namespace BubbleRT.Scene;
+
+using BubbleRT;
+using BubbleRT.Core;
+
+// What a ray met.
+class RayHit {
+	var collider : CollisionObject;
+	var position : Vector3;
+	// Of the surface, there.
+	var normal : Vector3;
+	var distance : Float;
+}
+
+// How bodies slide and bounce. Of two surfaces, the lower friction counts, and the sum of the bounces.
+class PhysicsMaterial {
+	var friction : Float;
+	var bounce : Float;
+	// Its friction counts even if the other's is lower.
+	var rough : Bool;
+	// Its bounce is taken from the other's.
+	var absorbent : Bool;
+
+	constructor(friction : Float = 1.0, bounce : Float = 0.0, rough : Bool = false, absorbent : Bool = false) {
+		this.friction = friction;
+		this.bounce = bounce;
+		this.rough = rough;
+		this.absorbent = absorbent;
+	}
+
+	func _flags() : Int { return (rough ? Box3D.SHAPE_ROUGH : 0) + (absorbent ? Box3D.SHAPE_ABSORBENT : 0); }
+}
+
+// Things that touch each other with more than one shape do so once.
+class Touch {
+	var other : CollisionObject;
+	var count : Int = 1;
+	constructor(other : CollisionObject) { this.other = other; }
+}
+
+// The physics of a scene: scene.physics.
+class PhysicsWorld {
+	// More of them are more exact, and slower.
+	var subSteps : Int = 4;
+
+	private var world : Int = 0;
+	private var pull : Vector3 = new Vector3(0, -9.8, 0);
+	private var list : Array<CollisionObject> = [];
+	private var bodies : Dictionary<Int, CollisionObject> = {};
+	private var shapes : Dictionary<Int, CollisionObject> = {};
+	private var rays : Array<RayCast> = [];
+	// Shapes that are gone, but that the next step may still tell about.
+	private var retired : Array<Int> = [];
+	// Bodies whose shapes or settings have changed.
+	private var pending : Array<CollisionObject> = [];
+
+	get gravity() : Vector3 { return pull.copy(); }
+	set gravity(value : Vector3) {
+		pull = value.copy();
+		if (world != 0) Box3D.setGravity(world, pull);
+		// What sleeps would not notice.
+		foreach (var body in list) {
+			if (body is RigidBody && body._handle != 0) Box3D.setAwake(body._handle, true);
+		}
+	}
+
+	// The first body on the way from one point to another, or null. `mask` has the layers to look at.
+	func castRay(from : Vector3, to : Vector3, mask : Int = 2147483647, ?exclude : CollisionObject, hitAreas : Bool = false,
+			hitBodies : Bool = true) : RayHit {
+		if (world == 0) return null;
+		_flush();
+		var n := Box3D.castRay(world, from, to, mask, hitBodies, hitAreas, exclude == null ? 0 : exclude._handle);
+		if (n == null || bodies[Int(n[0])] == null) return null;
+		var hit := new RayHit();
+		hit.collider = bodies[Int(n[0])];
+		hit.position = Box3D.toVector(n, 2);
+		hit.normal = Box3D.toVector(n, 5);
+		hit.distance = from.distanceTo(hit.position);
+		return hit;
+	}
+
+	// The bodies that are at least partly in a ball or box.
+	func overlapSphere(center : Vector3, radius : Float, mask : Int = 2147483647) : Array<CollisionObject> {
+		return overlap(Box3D.KIND_SPHERE, [radius], new Transform3D(null, center), mask);
+	}
+
+	func overlapBox(center : Vector3, size : Vector3, ?basis : Basis, mask : Int = 2147483647) : Array<CollisionObject> {
+		return overlap(Box3D.KIND_BOX, [size.x / 2, size.y / 2, size.z / 2], new Transform3D(basis, center), mask);
+	}
+
+	private func overlap(kind : Int, size : Array<Float>, at : Transform3D, mask : Int) : Array<CollisionObject> {
+		if (world == 0) return [];
+		_flush();
+		return _find(Box3D.overlap(world, kind, size, Box3D.transformOf(at), mask));
+	}
+
+	// The library's side
+
+	func _find(handles : Array<Int>) : Array<CollisionObject> {
+		var out : Array<CollisionObject> = [];
+		foreach (var h in handles) {
+			if (bodies[h] != null) out.append(bodies[h]);
+		}
+		return out;
+	}
+
+	func _add(body : CollisionObject, type : Int, transform : Array<Float>) : Int {
+		if (world == 0) {
+			world = Box3D.createWorld();
+			Box3D.setGravity(world, pull);
+		}
+		var handle := Box3D.createBody(world, type, transform);
+		bodies[handle] = body;
+		list.append(body);
+		return handle;
+	}
+
+	func _remove(body : CollisionObject) : Void {
+		Box3D.destroyBody(body._handle);
+		bodies.remove(body._handle);
+		list = Types.without(list, body);
+	}
+
+	func _addShape(shape : Int, body : CollisionObject) : Void { shapes[shape] = body; }
+	func _removeShape(shape : Int) : Void { retired.append(shape); }
+	func _later(body : CollisionObject) : Void { pending.append(body); }
+	func _addRay(ray : RayCast) : Void { rays.append(ray); }
+	func _removeRay(ray : RayCast) : Void { rays = Types.without(rays, ray); }
+
+	func _flush() : Void {
+		if (pending.length == 0) return;
+		var now := pending;
+		pending = [];
+		foreach (var body in now) body._flush();
+	}
+
+	// An object went to another place in the scene.
+	func _reparented(object : GameObject) : Void {
+		var found : Array<Any> = [];
+		object._collect(CollisionShape, found);
+		foreach (var shape : Any in found) shape._rehome();
+	}
+
+	func _step(deltaTime : Float) : Void {
+		if (world == 0) return;
+		foreach (var body in list) body._prepare(deltaTime);
+		_flush();
+		var results := Box3D.step(world, deltaTime, subSteps);
+		var moves : Array<Float> = results[0];
+		for (var i := 0; i < moves.length; i += 14) {
+			var body := bodies[Int(moves[i])];
+			if (body != null) body._follow(moves, i + 2);
+		}
+		foreach (var ray in rays) {
+			if (ray.isActiveAndEnabled()) ray.forceRaycastUpdate();
+		}
+		// What begins is told before what ends, so that a shape made anew does not part from what it touches.
+		// The functions that are told may destroy anything.
+		var events : Array<() -> Void> = [];
+		var began : Array<Int> = results[1];
+		for (var i := 0; i < began.length; i += 4) {
+			var a := shapes[began[i + 1]];
+			var b := shapes[began[i + 3]];
+			if (a == null || b == null) continue;
+			a._began(b, events);
+			b._began(a, events);
+		}
+		var entered : Array<Int> = results[3];
+		for (var i := 0; i < entered.length; i += 4) {
+			var area := shapes[entered[i + 1]];
+			var b := shapes[entered[i + 3]];
+			if (area != null && b != null) area._began(b, events);
+		}
+		var ended : Array<Int> = results[2];
+		for (var i := 0; i < ended.length; i += 2) {
+			var a := shapes[ended[i]];
+			var b := shapes[ended[i + 1]];
+			if (a == null || b == null) continue;
+			a._ended(b, events);
+			b._ended(a, events);
+		}
+		var left : Array<Int> = results[4];
+		for (var i := 0; i < left.length; i += 2) {
+			var area := shapes[left[i]];
+			var b := shapes[left[i + 1]];
+			if (area != null && b != null) area._ended(b, events);
+		}
+		foreach (var shape in retired) shapes.remove(shape);
+		retired = [];
+		foreach (var event in events) event();
+	}
+
+	func _close() : Void {
+		if (world != 0) Box3D.destroyWorld(world);
+		world = 0;
+		list = [];
+		bodies = {};
+		shapes = {};
+		retired = [];
+		pending = [];
+	}
+}
+
+// What bodies and areas have in common.
+class CollisionObject extends Behavior {
+	// Its Box3D body while it is live, or 0.
+	var _handle : Int = 0;
+	var _touching : Array<Touch> = [];
+
+	private var layer : Int = 1;
+	private var mask : Int = 1;
+	private var enterHandlers : Array<(CollisionObject) -> Void> = [];
+	private var exitHandlers : Array<(CollisionObject) -> Void> = [];
+	private var placed : Transform3D;
+	private var size : Vector3 = new Vector3(1, 1, 1);
+	private var shapeList : Array<CollisionShape> = [];
+	private var shapesChanged : Bool;
+	private var settingsChanged : Bool;
+	private var isPending : Bool;
+
+	// Bits: the layers it is on, and those it looks for. Two things meet if either looks for the other.
+	get collisionLayer() : Int { return layer; }
+	set collisionLayer(value : Int) {
+		layer = value;
+		filter();
+	}
+	get collisionMask() : Int { return mask; }
+	set collisionMask(value : Int) {
+		mask = value;
+		filter();
+	}
+
+	// By number, from 1 to 31.
+	func setCollisionLayerValue(number : Int, on : Bool) : Void { collisionLayer = withBit(layer, number, on); }
+	func getCollisionLayerValue(number : Int) : Bool { return hasBit(layer, number); }
+	func setCollisionMaskValue(number : Int, on : Bool) : Void { collisionMask = withBit(mask, number, on); }
+	func getCollisionMaskValue(number : Int) : Bool { return hasBit(mask, number); }
+
+	// Calls a function with each body that comes to touch it, or into the area, and that no longer does.
+	func onBodyEntered(handler : (CollisionObject) -> Void) : Void {
+		enterHandlers.append(handler);
+		_monitor();
+	}
+	func onBodyExited(handler : (CollisionObject) -> Void) : Void {
+		exitHandlers.append(handler);
+		_monitor();
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["collisionLayer"] = layer;
+		data["collisionMask"] = mask;
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		collisionLayer = getProperty(data, "collisionLayer", layer);
+		collisionMask = getProperty(data, "collisionMask", mask);
+	}
+
+	private static func hasBit(bits : Int, number : Int) : Bool { return LuaMath.floor(bits / power(number)) % 2 == 1; }
+	private static func withBit(bits : Int, number : Int, on : Bool) : Int {
+		return hasBit(bits, number) == on ? bits : on ? bits + power(number) : bits - power(number);
+	}
+	private static func power(number : Int) : Int {
+		if (number < 1 || number > 31) throw new Error("Collision layers have numbers from 1 to 31");
+		var out := 1;
+		for (var i := 1; i < number; i++) out *= 2;
+		return out;
+	}
+
+	private func filter() : Void {
+		foreach (var s in shapeList) {
+			if (s._handle != 0) Box3D.setShapeFilter(s._handle, layer, mask);
+		}
+	}
+
+	// For each kind of body
+
+	func _type() : Int { return Box3D.BODY_STATIC; }
+	func _flags() : Int { return 0; }
+	func _material() : PhysicsMaterial { return null; }
+	func _surfaceVelocity() : Vector3 { return null; }
+	func _isMonitoring() : Bool { return enterHandlers.length > 0 || exitHandlers.length > 0; }
+	func _configure() : Void { }
+	// The app has moved it.
+	func _moved(deltaTime : Float) : Void { Box3D.setBodyTransform(_handle, _spot()); }
+	func _still() : Void { }
+	// The physics has.
+	func _follow(n : Array<Float>, at : Int) : Void { }
+
+	// The library's side
+
+	func _attach() : Void {
+		placed = _place();
+		size = placed.basis.getScale();
+		_handle = scene.physics._add(this, _type(), _spot());
+		_monitor();
+		_changed();
+		_changedShapes();
+	}
+
+	func _detach() : Void {
+		if (_handle == 0) return;
+		foreach (var s in shapeList) drop(s);
+		shapeList = [];
+		scene.physics._remove(this);
+		_handle = 0;
+		_touching = [];
+		isPending = false;
+	}
+
+	func _monitor() : Void { if (_handle != 0) Box3D.setMonitored(_handle, _isMonitoring()); }
+
+	// The nearest transform, which may be of an object above.
+	func _place() : Transform3D {
+		var t := gameObject.getComponentInParent(SpatialTransform);
+		return t == null ? new Transform3D() : t._global();
+	}
+
+	// Without the scale, for Box3D.
+	private static func rigid(t : Transform3D, scale : Vector3) : Transform3D {
+		return new Transform3D(t.basis.scaledLocal(new Vector3(1 / scale.x, 1 / scale.y, 1 / scale.z)), t.origin);
+	}
+	func _spot() : Array<Float> { return Box3D.transformOf(rigid(placed, size)); }
+	// Where the object is now, which the body may not know yet.
+	func _rigid() : Transform3D {
+		var t := _place();
+		return rigid(t, t.basis.getScale());
+	}
+	func _setPlaced(t : Transform3D) : Void { placed = t; }
+	func _size() : Vector3 { return size; }
+	func _shapes() : Array<CollisionShape> { return shapeList; }
+
+	func _changed() : Void {
+		settingsChanged = true;
+		later();
+	}
+
+	func _changedShapes() : Void {
+		shapesChanged = true;
+		later();
+	}
+
+	private func later() : Void {
+		if (_handle == 0 || isPending) return;
+		isPending = true;
+		scene.physics._later(this);
+	}
+
+	func _prepare(deltaTime : Float) : Void {
+		if (_handle == 0) return;
+		var now := transform == null && placed != null ? placed : _place();
+		if (now != placed) {
+			// Another transform, but maybe with the same numbers.
+			var moved := !(now.origin.eq(placed.origin) && now.basis.x.eq(placed.basis.x) && now.basis.y.eq(placed.basis.y)
+				&& now.basis.z.eq(placed.basis.z));
+			placed = now;
+			if (moved) {
+				var scale := now.basis.getScale();
+				if (!scale.isEqualApprox(size)) {
+					size = scale;
+					_changedShapes();
+				}
+				_moved(deltaTime);
+			} else {
+				_still();
+			}
+		} else {
+			_still();
+		}
+		if (shapesChanged) return;
+		foreach (var s in shapeList) {
+			if (s._hasMoved()) {
+				_changedShapes();
+				return;
+			}
+		}
+	}
+
+	func _flush() : Void {
+		isPending = false;
+		if (_handle == 0) return;
+		var rebuild := shapesChanged;
+		shapesChanged = false;
+		if (rebuild) {
+			foreach (var s in shapeList) drop(s);
+			shapeList = [];
+			var found : Array<Any> = [];
+			gameObject._collect(CollisionShape, found);
+			var back := _rigid().inverse();
+			foreach (var any : Any in found) {
+				var s : CollisionShape = any;
+				if (!s.isActiveAndEnabled() || s.disabled || s._findBody() != this) continue;
+				shapeList.append(s);
+				s._make(this, back);
+				scene.physics._addShape(s._handle, this);
+			}
+			_surface();
+		}
+		if (settingsChanged || rebuild) {
+			settingsChanged = false;
+			_configure();
+		}
+	}
+
+	func _surface() : Void {
+		var m := _material();
+		var velocity := _surfaceVelocity();
+		if (m == null && velocity == null) return;
+		if (m == null) m = new PhysicsMaterial();
+		var local := velocity == null ? new Vector3() : _rigid().basis.inverse().xform(velocity);
+		foreach (var s in shapeList) {
+			if (s._handle != 0) Box3D.setShapeMaterial(s._handle, m.friction, m.bounce, m._flags(), local);
+		}
+	}
+
+	private func drop(s : CollisionShape) : Void {
+		if (s._handle == 0) return;
+		scene.physics._removeShape(s._handle);
+		s._drop();
+	}
+
+	func _began(other : CollisionObject, events : Array<() -> Void>) : Void {
+		if (!_isMonitoring()) return;
+		foreach (var t in _touching) {
+			if (t.other == other) {
+				t.count++;
+				return;
+			}
+		}
+		_touching.append(new Touch(other));
+		events.append(() => tell(enterHandlers, other));
+	}
+
+	func _ended(other : CollisionObject, events : Array<() -> Void>) : Void {
+		foreach (var t in _touching) {
+			if (t.other != other) continue;
+			t.count--;
+			if (t.count <= 0) {
+				_touching = Types.without(_touching, t);
+				events.append(() => tell(exitHandlers, other));
+			}
+			return;
+		}
+	}
+
+	private func tell(handlers : Array<(CollisionObject) -> Void>, other : CollisionObject) : Void {
+		foreach (var h in handlers) {
+			if (_handle != 0) h(other);
+		}
+	}
+}
+
+// Tells what bodies are in it. It stops nothing.
+class Area extends CollisionObject {
+	private var watching : Bool = true;
+
+	// Whether it looks.
+	get monitoring() : Bool { return watching; }
+	set monitoring(value : Bool) {
+		if (value == watching) return;
+		watching = value;
+		_touching = [];
+		_changedShapes();
+	}
+
+	// As of the last physics tick.
+	func getOverlappingBodies() : Array<CollisionObject> {
+		var out : Array<CollisionObject> = [];
+		foreach (var t in _touching) {
+			if (t.other._handle != 0) out.append(t.other);
+		}
+		return out;
+	}
+	func hasOverlappingBodies() : Bool { return getOverlappingBodies().length > 0; }
+	func overlapsBody(body : CollisionObject) : Bool { return getOverlappingBodies().contains(body); }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["monitoring"] = watching;
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		monitoring = getProperty(data, "monitoring", watching);
+	}
+
+	func _type() : Int { return Box3D.BODY_KINEMATIC; }
+	func _flags() : Int { return Box3D.SHAPE_SENSOR; }
+	func _isMonitoring() : Bool { return watching; }
+}
+
+class PhysicsBody extends CollisionObject {
+	// The bodies that touch it now.
+	func getCollidingBodies() : Array<CollisionObject> {
+		return _handle == 0 ? [] : scene.physics._find(Box3D.getContacts(_handle));
+	}
+}
+
+// Stays where it is put.
+class StaticBody extends PhysicsBody {
+	private var material : PhysicsMaterial;
+	private var belt : Vector3;
+
+	// Set it again after changing what is in it.
+	get physicsMaterialOverride() : PhysicsMaterial { return material; }
+	set physicsMaterialOverride(value : PhysicsMaterial) {
+		material = value;
+		_changedShapes();
+	}
+
+	// Carries what is on it along without moving, as a conveyor belt.
+	get constantLinearVelocity() : Vector3 { return belt == null ? new Vector3() : belt.copy(); }
+	set constantLinearVelocity(value : Vector3) {
+		belt = value.copy();
+		_changedShapes();
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		if (belt != null) setProperty(data, "constantLinearVelocity", belt);
+		PhysicsData.saveMaterial(data, material);
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		if (data["constantLinearVelocity"] != null) constantLinearVelocity = getProperty(data, "constantLinearVelocity", new Vector3());
+		physicsMaterialOverride = PhysicsData.loadMaterial(data, material);
+	}
+
+	func _material() : PhysicsMaterial { return material; }
+	func _surfaceVelocity() : Vector3 { return belt; }
+}
+
+// Goes where the app moves it, and pushes the bodies in its way: a lift or a door. Move it in onPhysicsUpdate.
+class AnimatableBody extends StaticBody {
+	// Without it, it is there at once, and pushes nothing.
+	var syncToPhysics : Bool = true;
+	private var moving : Bool;
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["syncToPhysics"] = syncToPhysics;
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		syncToPhysics = getProperty(data, "syncToPhysics", syncToPhysics);
+	}
+
+	func _type() : Int { return Box3D.BODY_KINEMATIC; }
+	func _moved(deltaTime : Float) : Void {
+		if (!syncToPhysics) {
+			_still();
+			Box3D.setBodyTransform(_handle, _spot());
+			return;
+		}
+		moving = true;
+		Box3D.moveBody(_handle, _spot(), deltaTime);
+	}
+	func _still() : Void {
+		if (!moving) return;
+		moving = false;
+		Box3D.setVelocity(_handle, new Vector3(), new Vector3());
+		Box3D.setBodyTransform(_handle, _spot());
+	}
+}
+
+// Falls, rolls and is pushed about. It needs a SpatialTransform on its own object, which it moves.
+class RigidBody extends PhysicsBody {
+	static get FREEZE_MODE_STATIC() : Int { return 0; }
+	static get FREEZE_MODE_KINEMATIC() : Int { return 1; }
+
+	private var weight : Float = 1.0;
+	private var linear : Vector3 = new Vector3();
+	private var angular : Vector3 = new Vector3();
+	private var pull : Float = 1.0;
+	private var linearDrag : Float = 0.0;
+	private var angularDrag : Float = 0.0;
+	private var maySleep : Bool = true;
+	private var bullet : Bool;
+	private var upright : Bool;
+	private var frozen : Bool;
+	private var frozenMode : Int = 0;
+	private var material : PhysicsMaterial;
+
+	// In kilograms, whatever its size.
+	get mass() : Float { return weight; }
+	set mass(value : Float) {
+		if (value <= 0) throw new Error("The mass must be more than zero");
+		weight = value;
+		_changed();
+	}
+
+	// In meters and radians a second.
+	get linearVelocity() : Vector3 { return _handle == 0 ? linear.copy() : Box3D.toVector(Box3D.getVelocity(_handle), 0); }
+	set linearVelocity(value : Vector3) { setVelocity(value, angularVelocity); }
+	get angularVelocity() : Vector3 { return _handle == 0 ? angular.copy() : Box3D.toVector(Box3D.getVelocity(_handle), 3); }
+	set angularVelocity(value : Vector3) { setVelocity(linearVelocity, value); }
+
+	get gravityScale() : Float { return pull; }
+	set gravityScale(value : Float) {
+		pull = value;
+		_changed();
+	}
+	// How fast it loses speed by itself.
+	get linearDamp() : Float { return linearDrag; }
+	set linearDamp(value : Float) {
+		linearDrag = value;
+		_changed();
+	}
+	get angularDamp() : Float { return angularDrag; }
+	set angularDamp(value : Float) {
+		angularDrag = value;
+		_changed();
+	}
+
+	get canSleep() : Bool { return maySleep; }
+	set canSleep(value : Bool) {
+		maySleep = value;
+		_changed();
+	}
+	// It lies still and costs nothing, until something touches it.
+	get sleeping() : Bool { return _handle != 0 && !Box3D.isAwake(_handle); }
+	set sleeping(value : Bool) {
+		ready();
+		if (_handle != 0) Box3D.setAwake(_handle, !value);
+	}
+
+	// So that it does not go through other moving bodies when it is fast. It never goes through static ones.
+	get continuousCd() : Bool { return bullet; }
+	set continuousCd(value : Bool) {
+		bullet = value;
+		_changed();
+	}
+	get lockRotation() : Bool { return upright; }
+	set lockRotation(value : Bool) {
+		upright = value;
+		_changed();
+	}
+	// Holds it in place.
+	get freeze() : Bool { return frozen; }
+	set freeze(value : Bool) {
+		frozen = value;
+		_changed();
+	}
+	get freezeMode() : Int { return frozenMode; }
+	set freezeMode(value : Int) {
+		frozenMode = value;
+		_changed();
+	}
+	// Set it again after changing what is in it.
+	get physicsMaterialOverride() : PhysicsMaterial { return material; }
+	set physicsMaterialOverride(value : PhysicsMaterial) {
+		material = value;
+		_changedShapes();
+	}
+
+	// For the next physics tick, so call these in every onPhysicsUpdate. A position is where the force is
+	// applied, from the object's own but in the scene's directions.
+	func applyCentralForce(force : Vector3) : Void { apply(Box3D.APPLY_FORCE, force); }
+	func applyForce(force : Vector3, ?position : Vector3) : Void { apply(Box3D.APPLY_FORCE_AT, force, position); }
+	func applyTorque(torque : Vector3) : Void { apply(Box3D.APPLY_TORQUE, torque); }
+	// At once, as a kick.
+	func applyCentralImpulse(impulse : Vector3) : Void { apply(Box3D.APPLY_IMPULSE, impulse); }
+	func applyImpulse(impulse : Vector3, ?position : Vector3) : Void { apply(Box3D.APPLY_IMPULSE_AT, impulse, position); }
+	func applyTorqueImpulse(impulse : Vector3) : Void { apply(Box3D.APPLY_TORQUE_IMPULSE, impulse); }
+
+	private func apply(what : Int, v : Vector3, ?position : Vector3) : Void {
+		ready();
+		if (_handle == 0) throw new Error("A RigidBody can only be pushed while it is active in a running scene");
+		var at := _place().origin;
+		Box3D.apply(_handle, what, v, position == null ? at : at.add(position));
+	}
+
+	private func setVelocity(l : Vector3, a : Vector3) : Void {
+		linear = l.copy();
+		angular = a.copy();
+		ready();
+		if (_handle != 0) Box3D.setVelocity(_handle, linear, angular);
+	}
+
+	// Its mass and settings must be there first.
+	private func ready() : Void { if (_handle != 0) scene.physics._flush(); }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["mass"] = weight;
+		setProperty(data, "linearVelocity", linearVelocity);
+		setProperty(data, "angularVelocity", angularVelocity);
+		data["gravityScale"] = pull;
+		data["linearDamp"] = linearDrag;
+		data["angularDamp"] = angularDrag;
+		data["canSleep"] = maySleep;
+		data["continuousCd"] = bullet;
+		data["lockRotation"] = upright;
+		data["freeze"] = frozen;
+		data["freezeMode"] = frozenMode;
+		PhysicsData.saveMaterial(data, material);
+		return data;
+	}
+
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		mass = getProperty(data, "mass", weight);
+		gravityScale = getProperty(data, "gravityScale", pull);
+		linearDamp = getProperty(data, "linearDamp", linearDrag);
+		angularDamp = getProperty(data, "angularDamp", angularDrag);
+		canSleep = getProperty(data, "canSleep", maySleep);
+		continuousCd = getProperty(data, "continuousCd", bullet);
+		lockRotation = getProperty(data, "lockRotation", upright);
+		freezeMode = getProperty(data, "freezeMode", frozenMode);
+		freeze = getProperty(data, "freeze", frozen);
+		physicsMaterialOverride = PhysicsData.loadMaterial(data, material);
+		setVelocity(getProperty(data, "linearVelocity", linearVelocity), getProperty(data, "angularVelocity", angularVelocity));
+	}
+
+	func _type() : Int {
+		if (!frozen) return Box3D.BODY_DYNAMIC;
+		return frozenMode == 1 ? Box3D.BODY_KINEMATIC : Box3D.BODY_STATIC;
+	}
+	func _material() : PhysicsMaterial { return material; }
+
+	func _attach() : Void {
+		super._attach();
+		Box3D.setVelocity(_handle, linear, angular);
+	}
+	func _detach() : Void {
+		if (_handle != 0) {
+			var v := Box3D.getVelocity(_handle);
+			linear = Box3D.toVector(v, 0);
+			angular = Box3D.toVector(v, 3);
+		}
+		super._detach();
+	}
+
+	func _configure() : Void {
+		Box3D.setBodyType(_handle, _type());
+		Box3D.configureBody(_handle, pull, linearDrag, angularDrag, maySleep, bullet, upright);
+		if (!frozen) Box3D.setMass(_handle, weight);
+	}
+
+	func _moved(deltaTime : Float) : Void {
+		Box3D.setBodyTransform(_handle, _spot());
+		Box3D.setAwake(_handle, true);
+	}
+
+	func _follow(n : Array<Float>, at : Int) : Void {
+		if (transform == null) return;
+		transform._setGlobal(Box3D.toTransform(n, at), _size());
+		_setPlaced(transform._global());
+	}
+}
+
+// Moved by the app's code, and stopped by what is in the way: a player or an enemy. Set its velocity and call
+// moveAndSlide() in onPhysicsUpdate. It moves as a capsule that fits in its first shape.
+class CharacterBody extends PhysicsBody {
+	// In meters a second. moveAndSlide() takes away what goes into walls and floors.
+	var velocity : Vector3 = new Vector3();
+	var upDirection : Vector3 = new Vector3(0, 1, 0);
+	// The steepest slope to stand on, in radians.
+	var floorMaxAngle : Float = 0.785398;
+	// How far down it stays on a floor that falls away.
+	var floorSnapLength : Float = 0.1;
+	var maxSlides : Int = 6;
+
+	private var state : Int = 0;
+	private var floorNormal : Vector3 = new Vector3();
+	private var wallNormal : Vector3 = new Vector3();
+	private var floorVelocity : Vector3 = new Vector3();
+	private var walked : Transform3D;
+	private var moving : Bool;
+
+	// Whether it met something.
+	func moveAndSlide() : Bool {
+		if (_handle == 0) return false;
+		if (transform == null) throw new Error("A CharacterBody needs a SpatialTransform on its own object");
+		var seconds := scene._deltaTime;
+		if (seconds <= 0) return state != 0;
+		scene.physics._flush();
+		var g := _place();
+		var n := Box3D.moveCharacter(_handle, capsule(), g.origin, velocity, upDirection, seconds, floorMaxAngle,
+			floorSnapLength, maxSlides, collisionMask);
+		velocity = Box3D.toVector(n, 3);
+		state = Int(n[6]);
+		floorNormal = Box3D.toVector(n, 7);
+		wallNormal = Box3D.toVector(n, 10);
+		floorVelocity = Box3D.toVector(n, 13);
+		transform.globalPosition = Box3D.toVector(n, 0);
+		walked = transform._global();
+		return state != 0;
+	}
+
+	// As of the last moveAndSlide().
+	func isOnFloor() : Bool { return state % 2 == 1; }
+	func isOnWall() : Bool { return LuaMath.floor(state / 2) % 2 == 1; }
+	func isOnCeiling() : Bool { return state >= 4; }
+	func getFloorNormal() : Vector3 { return floorNormal.copy(); }
+	func getWallNormal() : Vector3 { return wallNormal.copy(); }
+	// In radians.
+	func getFloorAngle() : Float {
+		return isOnFloor() ? LuaMath.acos(LuaMath.min(1, floorNormal.dot(upDirection.normalized()))) : 0.0;
+	}
+	// How fast the floor goes, which takes it along.
+	func getPlatformVelocity() : Vector3 { return floorVelocity.copy(); }
+
+	private func capsule() : Array<Float> {
+		if (_shapes().length == 0) throw new Error("A CharacterBody needs a shape");
+		var first := _shapes()[0];
+		var rel := first._relative(_rigid().inverse());
+		var half := first._half(rel.basis.getScale());
+		var radius := LuaMath.min(half.x, half.z);
+		var axis := rel.basis.y.normalized().scaled(LuaMath.max(half.y - radius, 0));
+		var b := _rigid().basis;
+		var top := b.xform(rel.origin.add(axis));
+		var bottom := b.xform(rel.origin.subtract(axis));
+		return [bottom.x, bottom.y, bottom.z, top.x, top.y, top.z, radius];
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "velocity", velocity);
+		setProperty(data, "upDirection", upDirection);
+		data["floorMaxAngle"] = floorMaxAngle;
+		data["floorSnapLength"] = floorSnapLength;
+		data["maxSlides"] = maxSlides;
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		velocity = getProperty(data, "velocity", velocity);
+		upDirection = getProperty(data, "upDirection", upDirection);
+		floorMaxAngle = getProperty(data, "floorMaxAngle", floorMaxAngle);
+		floorSnapLength = getProperty(data, "floorSnapLength", floorSnapLength);
+		maxSlides = getProperty(data, "maxSlides", maxSlides);
+	}
+
+	func _type() : Int { return Box3D.BODY_KINEMATIC; }
+	func _detach() : Void {
+		super._detach();
+		state = 0;
+		walked = null;
+		moving = false;
+	}
+	func _moved(deltaTime : Float) : Void {
+		// It walked there, or the app put it there.
+		if (_place() == walked) {
+			moving = true;
+			Box3D.moveBody(_handle, _spot(), deltaTime);
+			return;
+		}
+		stop();
+	}
+	func _still() : Void { if (moving) stop(); }
+	private func stop() : Void {
+		moving = false;
+		Box3D.setVelocity(_handle, new Vector3(), new Vector3());
+		Box3D.setBodyTransform(_handle, _spot());
+	}
+}
+
+// Shapes. A transform on the shape's object, and those between it and the body, move, turn and scale it.
+
+class CollisionShape extends Behavior {
+	var _handle : Int = 0;
+	private var off : Bool;
+	private var place : Vector3 = new Vector3();
+	private var euler : Vector3 = new Vector3();
+	private var owner : CollisionObject;
+	private var stamp : Int;
+
+	get disabled() : Bool { return off; }
+	set disabled(value : Bool) {
+		off = value;
+		_changed();
+	}
+	// From the object, and turned, in radians.
+	get position() : Vector3 { return place.copy(); }
+	set position(value : Vector3) {
+		place = value.copy();
+		_changed();
+	}
+	get rotation() : Vector3 { return euler.copy(); }
+	set rotation(value : Vector3) {
+		euler = value.copy();
+		_changed();
+	}
+	get rotationDegrees() : Vector3 { return euler.scaled(Angle.toDegrees(1)); }
+	set rotationDegrees(value : Vector3) { rotation = value.scaled(Angle.toRadians(1)); }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "position", place);
+		setProperty(data, "rotation", euler);
+		setProperty(data, "disabled", off);
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		position = getProperty(data, "position", place);
+		if (data["rotation"] != null) rotation = getProperty(data, "rotation", euler);
+		else rotationDegrees = getProperty(data, "rotationDegrees", rotationDegrees);
+		disabled = getProperty(data, "disabled", off);
+	}
+
+	// For each kind of shape: what Box3D.addShape takes, at a scale, and half of how big it is.
+	func _kind() : Int { throw new Error("Use BoxShape, SphereShape or another kind of CollisionShape"); }
+	func _measure(scale : Vector3) : Array<Float> { return []; }
+	func _half(scale : Vector3) : Vector3 { return new Vector3(); }
+	// The points of a shape made of them, or null.
+	func _points() : Array<Vector3> { return null; }
+
+	func _findBody() : CollisionObject { return gameObject.getComponentInParent(CollisionObject); }
+
+	func _attach() : Void { _rehome(); }
+	func _detach() : Void {
+		if (owner != null) owner._changedShapes();
+		owner = null;
+	}
+
+	// Its body may be another now.
+	func _rehome() : Void {
+		if (!isActiveAndEnabled()) return;
+		var body := _findBody();
+		if (body == owner) {
+			_changed();
+			return;
+		}
+		if (owner != null) owner._changedShapes();
+		owner = body;
+		if (body != null) body._changedShapes();
+	}
+
+	func _changed() : Void { if (owner != null) owner._changedShapes(); }
+
+	// Where it is on the body, whose inverse transform this gets.
+	func _relative(back : Transform3D) : Transform3D {
+		var t := gameObject.getComponentInParent(SpatialTransform);
+		var local := new Transform3D(Basis.fromEuler(euler), place);
+		return back.multiply(t == null ? local : t._global().multiply(local));
+	}
+
+	func _make(body : CollisionObject, back : Transform3D) : Void {
+		owner = body;
+		stamp = moves();
+		var rel := _relative(back);
+		var scale := rel.basis.getScale();
+		var size : Array<Float> = [];
+		var points := _points();
+		if (points == null) {
+			size = _measure(new Vector3(LuaMath.abs(scale.x), LuaMath.abs(scale.y), LuaMath.abs(scale.z)));
+		} else {
+			// A mirror turns triangles around.
+			var flip := _kind() == Box3D.KIND_CONCAVE && rel.basis.determinant() < 0;
+			for (var i := 0; i < points.length; i++) {
+				var p := rel.xform(points[flip ? i - i % 3 + 2 - i % 3 : i]);
+				size.append(p.x);
+				size.append(p.y);
+				size.append(p.z);
+			}
+			rel = new Transform3D();
+		}
+		_handle = Box3D.addShape(body._handle, _kind(), size, Box3D.transformOf(rel), body.collisionLayer, body.collisionMask,
+			1.0, 0.0, body._flags());
+	}
+
+	func _drop() : Void {
+		Box3D.removeShape(_handle);
+		_handle = 0;
+	}
+
+	// Whether an object between it and the body has moved since.
+	func _hasMoved() : Bool { return owner != null && gameObject != owner.gameObject && stamp != moves(); }
+
+	private func moves() : Int {
+		var out := 0;
+		var o := gameObject;
+		while (o != null && o != owner.gameObject) {
+			if (o.transform != null) out += o.transform._moves;
+			o = o.parent;
+		}
+		return out;
+	}
+}
+
+class BoxShape extends CollisionShape {
+	private var whole : Vector3 = new Vector3(1, 1, 1);
+	get size() : Vector3 { return whole.copy(); }
+	set size(value : Vector3) {
+		whole = value.copy();
+		_changed();
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "size", whole);
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		size = getProperty(data, "size", whole);
+	}
+
+	func _kind() : Int { return Box3D.KIND_BOX; }
+	func _half(scale : Vector3) : Vector3 { return whole.multiply(scale).scaled(0.5); }
+	func _measure(scale : Vector3) : Array<Float> {
+		var h := _half(scale);
+		return [h.x, h.y, h.z];
+	}
+}
+
+// A ball. Of an uneven scale, the largest counts.
+class SphereShape extends CollisionShape {
+	private var r : Float = 0.5;
+	get radius() : Float { return r; }
+	set radius(value : Float) {
+		r = value;
+		_changed();
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["radius"] = r;
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		radius = getProperty(data, "radius", r);
+	}
+
+	func _kind() : Int { return Box3D.KIND_SPHERE; }
+	func _measure(scale : Vector3) : Array<Float> { return [r * LuaMath.max(scale.x, LuaMath.max(scale.y, scale.z))]; }
+	func _half(scale : Vector3) : Vector3 {
+		var all := _measure(scale)[0];
+		return new Vector3(all, all, all);
+	}
+}
+
+// Along Y, with its round ends in the height.
+class CapsuleShape extends CollisionShape {
+	private var r : Float = 0.5;
+	private var h : Float = 2.0;
+	get radius() : Float { return r; }
+	set radius(value : Float) {
+		r = value;
+		_changed();
+	}
+	get height() : Float { return h; }
+	set height(value : Float) {
+		h = value;
+		_changed();
+	}
+	// Without the ends.
+	get midHeight() : Float { return LuaMath.max(h - r * 2, 0); }
+	set midHeight(value : Float) { height = value + r * 2; }
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["radius"] = r;
+		data["height"] = h;
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		radius = getProperty(data, "radius", r);
+		height = getProperty(data, "height", h);
+	}
+
+	func _kind() : Int { return Box3D.KIND_CAPSULE; }
+	func _half(scale : Vector3) : Vector3 {
+		var wide := r * LuaMath.max(scale.x, scale.z);
+		return new Vector3(wide, LuaMath.max(h * scale.y / 2, wide), wide);
+	}
+	func _measure(scale : Vector3) : Array<Float> {
+		var half := _half(scale);
+		return [half.y - half.x, half.x];
+	}
+}
+
+// Along Y. It has 24 sides.
+class CylinderShape extends CollisionShape {
+	private var r : Float = 0.5;
+	private var h : Float = 2.0;
+	get radius() : Float { return r; }
+	set radius(value : Float) {
+		r = value;
+		_changed();
+	}
+	get height() : Float { return h; }
+	set height(value : Float) {
+		h = value;
+		_changed();
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		data["radius"] = r;
+		data["height"] = h;
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		radius = getProperty(data, "radius", r);
+		height = getProperty(data, "height", h);
+	}
+
+	func _kind() : Int { return Box3D.KIND_CYLINDER; }
+	func _measure(scale : Vector3) : Array<Float> { return [h * scale.y, r * LuaMath.max(scale.x, scale.z)]; }
+	func _half(scale : Vector3) : Vector3 {
+		var wide := r * LuaMath.max(scale.x, scale.z);
+		return new Vector3(wide, h * scale.y / 2, wide);
+	}
+}
+
+// The smallest solid around some points, without hollows.
+class ConvexShape extends CollisionShape {
+	private var corners : Array<Vector3> = [];
+	get points() : Array<Vector3> { return corners; }
+	set points(value : Array<Vector3>) {
+		corners = value;
+		_changed();
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "points", corners);
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		points = getProperty(data, "points", corners);
+	}
+
+	func _kind() : Int { return Box3D.KIND_CONVEX; }
+	func _points() : Array<Vector3> { return corners; }
+	func _half(scale : Vector3) : Vector3 {
+		var out := new Vector3();
+		foreach (var p in corners) {
+			out = new Vector3(LuaMath.max(out.x, LuaMath.abs(p.x * scale.x)), LuaMath.max(out.y, LuaMath.abs(p.y * scale.y)),
+				LuaMath.max(out.z, LuaMath.abs(p.z * scale.z)));
+		}
+		return out;
+	}
+}
+
+// Triangles of any form, such as a landscape, three points each, counterclockwise from outside. Only for a
+// StaticBody. An Area does not notice it.
+class ConcaveShape extends CollisionShape {
+	private var corners : Array<Vector3> = [];
+	get faces() : Array<Vector3> { return corners; }
+	set faces(value : Array<Vector3>) {
+		corners = value;
+		_changed();
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "faces", corners);
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		faces = getProperty(data, "faces", corners);
+	}
+
+	func _kind() : Int { return Box3D.KIND_CONCAVE; }
+	func _points() : Array<Vector3> { return corners; }
+}
+
+// Everything below a plane: a floor without an end. It is a slab of 2000 by 2000 meters, and 10 thick.
+class WorldBoundaryShape extends CollisionShape {
+	private var surface : Plane = new Plane(new Vector3(0, 1, 0), 0);
+	get plane() : Plane { return new Plane(surface.normal.copy(), surface.d); }
+	set plane(value : Plane) {
+		surface = new Plane(value.normal.normalized(), value.d);
+		_changed();
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "plane", surface);
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		super.setData(data);
+		plane = getProperty(data, "plane", surface);
+	}
+
+	func _kind() : Int { return Box3D.KIND_BOX; }
+	func _measure(scale : Vector3) : Array<Float> { return [1000, 5, 1000]; }
+	func _half(scale : Vector3) : Vector3 { return new Vector3(1000, 5, 1000); }
+	func _relative(back : Transform3D) : Transform3D {
+		var to := super._relative(back);
+		// Turned so that Y is the plane's normal, with its top there.
+		var b := Basis.lookingAt(surface.normal);
+		var turned := new Basis(b.x, b.z.negated(), b.y);
+		var spot := new Transform3D(turned, surface.normal.scaled(surface.d));
+		var out := to.multiply(spot);
+		out.basis = out.basis.orthonormalized();
+		out.origin = out.origin.subtract(out.basis.y.scaled(5));
+		return out;
+	}
+}
+
+// Looks along a line from its object at every physics tick.
+class RayCast extends Behavior {
+	// Where the line ends, from the object.
+	var targetPosition : Vector3 = new Vector3(0, -1, 0);
+	var collisionMask : Int = 1;
+	var collideWithBodies : Bool = true;
+	var collideWithAreas : Bool;
+	// Not to meet the body it is on.
+	var excludeParent : Bool = true;
+
+	private var hit : RayHit;
+
+	func isColliding() : Bool { return getCollider() != null; }
+	// The body or area, or null.
+	func getCollider() : CollisionObject { return hit == null || hit.collider._handle == 0 ? null : hit.collider; }
+	func getCollisionPoint() : Vector3 { return hit == null ? new Vector3() : hit.position.copy(); }
+	func getCollisionNormal() : Vector3 { return hit == null ? new Vector3() : hit.normal.copy(); }
+
+	// Looks now.
+	func forceRaycastUpdate() : Void {
+		hit = null;
+		if (!isActiveAndEnabled()) return;
+		var t := gameObject.getComponentInParent(SpatialTransform);
+		var g := t == null ? new Transform3D() : t._global();
+		var own := excludeParent ? gameObject.getComponentInParent(CollisionObject) : null;
+		hit = scene.physics.castRay(g.origin, g.xform(targetPosition), collisionMask, own, collideWithAreas, collideWithBodies);
+	}
+
+	func _attach() : Void { scene.physics._addRay(this); }
+	func _detach() : Void {
+		scene.physics._removeRay(this);
+		hit = null;
+	}
+
+	func getData() : Dictionary<String, Any> {
+		var data := super.getData();
+		setProperty(data, "targetPosition", targetPosition);
+		data["collisionMask"] = collisionMask;
+		data["collideWithBodies"] = collideWithBodies;
+		data["collideWithAreas"] = collideWithAreas;
+		data["excludeParent"] = excludeParent;
+		return data;
+	}
+	func setData(data : Dictionary<String, Any>) : Void {
+		targetPosition = getProperty(data, "targetPosition", targetPosition);
+		collisionMask = getProperty(data, "collisionMask", collisionMask);
+		collideWithBodies = getProperty(data, "collideWithBodies", collideWithBodies);
+		collideWithAreas = getProperty(data, "collideWithAreas", collideWithAreas);
+		excludeParent = getProperty(data, "excludeParent", excludeParent);
+	}
+}
+
+// Materials in scene files.
+class PhysicsData {
+	static func saveMaterial(data : Dictionary<String, Any>, m : PhysicsMaterial) : Void {
+		if (m == null) return;
+		data["physicsMaterialOverride"] = { "friction" : m.friction, "bounce" : m.bounce, "rough" : m.rough, "absorbent" : m.absorbent };
+	}
+
+	static func loadMaterial(data : Dictionary<String, Any>, fallback : PhysicsMaterial) : PhysicsMaterial {
+		var m : Any = data["physicsMaterialOverride"];
+		// libsunaba's files have a resource of the engine there.
+		if (!(m is Dictionary) || m["friction"] == null) return fallback;
+		return new PhysicsMaterial(m["friction"], m["bounce"], m["rough"] == true, m["absorbent"] == true);
+	}
+}

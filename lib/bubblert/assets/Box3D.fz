@@ -1,0 +1,142 @@
+namespace BubbleRT;
+
+using BubbleRT.Core;
+
+// The native Box3D extension: rigid body physics. SceneRoot.physics and the components of
+// bubblert://Scene.fz use it for you; this is for apps without a scene.
+//
+// Worlds, bodies and shapes are numbers, and 0 is none. A transform is a list of the X, Y and Z axes and
+// the position, 12 numbers; transformOf and toTransform make and read them.
+class Box3D {
+	static const BODY_STATIC := 0;
+	static const BODY_KINEMATIC := 1;
+	static const BODY_DYNAMIC := 2;
+
+	static const KIND_BOX := 0; // Half its size: x, y, z
+	static const KIND_SPHERE := 1; // Radius
+	static const KIND_CAPSULE := 2; // Half the distance between its centers, which are along Y, and radius
+	static const KIND_CYLINDER := 3; // Height, along Y, and radius
+	static const KIND_CONVEX := 4; // Points: x, y, z, x, y, z ...
+	static const KIND_CONCAVE := 5; // Points of triangles, counterclockwise. For static bodies
+
+	static const SHAPE_SENSOR := 1; // Stops nothing, but tells what is in it
+	static const SHAPE_ROUGH := 2; // Its friction wins over a lower one
+	static const SHAPE_ABSORBENT := 4; // Its bounce is taken from the other's
+
+	static const APPLY_FORCE := 0;
+	static const APPLY_FORCE_AT := 1;
+	static const APPLY_TORQUE := 2;
+	static const APPLY_IMPULSE := 3;
+	static const APPLY_IMPULSE_AT := 4;
+	static const APPLY_TORQUE_IMPULSE := 5;
+
+	// Every collision layer. There are 31.
+	static const ALL_LAYERS := 2147483647;
+
+	private static func call(method : String, args : Array<Any>) : Any {
+		var list : Any = Host.toNative(args);
+		var result := NativeObject.callStatic("Box3D", method, list);
+		var value : Any = Host.toFizzle(result);
+		if (value == null && !available()) throw new Error("The Box3D extension is not installed");
+		return value;
+	}
+
+	private static func command(method : String, args : Array<Any>) : Any {
+		var value := call(method, args);
+		if (value == null || value == false || value == 0) throw new Error("Box3D." + method + " failed: " + getError());
+		return value;
+	}
+
+	static func available() : Bool { return !NativeObject.callStatic("Box3D", "get_error").isNull(); }
+	static func getError() : String { return NativeObject.callStatic("Box3D", "get_error").asString(); }
+
+	static func transformOf(t : Transform3D) : Array<Float> {
+		var b := t.basis;
+		return [b.x.x, b.x.y, b.x.z, b.y.x, b.y.y, b.y.z, b.z.x, b.z.y, b.z.z, t.origin.x, t.origin.y, t.origin.z];
+	}
+
+	// From the numbers of a list that start at `at`.
+	static func toTransform(n : Array<Float>, at : Int = 0) : Transform3D {
+		return new Transform3D(new Basis(toVector(n, at), toVector(n, at + 3), toVector(n, at + 6)), toVector(n, at + 9));
+	}
+
+	static func toVector(n : Array<Float>, at : Int = 0) : Vector3 { return new Vector3(n[at], n[at + 1], n[at + 2]); }
+
+	static func createWorld() : Int { return command("create_world", []); }
+	static func destroyWorld(world : Int) : Void { command("destroy_world", [world]); }
+	static func setGravity(world : Int, g : Vector3) : Void { command("set_gravity", [world, g.x, g.y, g.z]); }
+
+	// Five lists of numbers. What moved: body, whether it fell asleep (1), transform. The contacts of
+	// monitored bodies that began: body, shape, body, shape. Those that ended: shape, shape. What came into
+	// sensors: the sensor's body and shape, body, shape. What left them: the sensor's shape, shape.
+	static func step(world : Int, seconds : Float, subSteps : Int = 4) : Array<Any> {
+		return command("step", [world, seconds, subSteps]);
+	}
+
+	static func createBody(world : Int, type : Int, transform : Array<Float>) : Int {
+		return command("create_body", [world, type, transform]);
+	}
+	static func destroyBody(body : Int) : Void { command("destroy_body", [body]); }
+	static func setBodyType(body : Int, type : Int) : Void { command("set_body_type", [body, type]); }
+	static func setBodyTransform(body : Int, transform : Array<Float>) : Void {
+		command("set_body_transform", [body, transform]);
+	}
+	// Takes a kinematic body there in the next step, pushing what is in the way.
+	static func moveBody(body : Int, transform : Array<Float>, seconds : Float) : Void {
+		command("move_body", [body, transform, seconds]);
+	}
+	static func getBodyTransform(body : Int) : Array<Float> { return command("get_body_transform", [body]); }
+	static func setVelocity(body : Int, linear : Vector3, angular : Vector3) : Void {
+		command("set_velocity", [body, linear.x, linear.y, linear.z, angular.x, angular.y, angular.z]);
+	}
+	// The linear velocity, then the angular one: 6 numbers.
+	static func getVelocity(body : Int) : Array<Float> { return command("get_velocity", [body]); }
+	// `at` is a point of the world, for APPLY_FORCE_AT and APPLY_IMPULSE_AT.
+	static func apply(body : Int, what : Int, v : Vector3, ?at : Vector3) : Void {
+		var p := at == null ? new Vector3() : at;
+		command("apply", [body, what, v.x, v.y, v.z, p.x, p.y, p.z]);
+	}
+	static func configureBody(body : Int, gravityScale : Float, linearDamp : Float, angularDamp : Float,
+			canSleep : Bool, bullet : Bool, fixedRotation : Bool) : Void {
+		command("configure_body", [body, gravityScale, linearDamp, angularDamp, canSleep, bullet, fixedRotation]);
+	}
+	// A dynamic body needs it after its shapes were added or removed.
+	static func setMass(body : Int, mass : Float) : Void { command("set_mass", [body, mass]); }
+	static func setAwake(body : Int, awake : Bool) : Void { command("set_awake", [body, awake]); }
+	static func isAwake(body : Int) : Bool { return call("is_awake", [body]) == true; }
+	static func setMonitored(body : Int, on : Bool) : Void { command("set_monitored", [body, on]); }
+	// The bodies that touch it.
+	static func getContacts(body : Int) : Array<Int> { return command("get_contacts", [body]); }
+
+	static func addShape(body : Int, kind : Int, size : Array<Float>, transform : Array<Float>, layer : Int = 1,
+			mask : Int = 1, friction : Float = 1.0, bounce : Float = 0.0, flags : Int = 0) : Int {
+		return command("add_shape", [body, kind, size, transform, layer, mask, friction, bounce, flags]);
+	}
+	static func removeShape(shape : Int) : Void { command("remove_shape", [shape]); }
+	static func setShapeFilter(shape : Int, layer : Int, mask : Int) : Void {
+		command("set_shape_filter", [shape, layer, mask]);
+	}
+	// `velocity` is that of a conveyor belt.
+	static func setShapeMaterial(shape : Int, friction : Float, bounce : Float, flags : Int, velocity : Vector3) : Void {
+		command("set_shape_material", [shape, friction, bounce, flags, velocity.x, velocity.y, velocity.z]);
+	}
+
+	// Body, shape, point and normal: 8 numbers, or null.
+	static func castRay(world : Int, from : Vector3, to : Vector3, mask : Int, bodies : Bool = true,
+			sensors : Bool = false, exclude : Int = 0) : Array<Float> {
+		return call("cast_ray", [world, [from.x, from.y, from.z], [to.x, to.y, to.z], mask, bodies, sensors, exclude]);
+	}
+	// The bodies in a box, sphere or capsule.
+	static func overlap(world : Int, kind : Int, size : Array<Float>, transform : Array<Float>, mask : Int) : Array<Int> {
+		return command("overlap", [world, kind, size, transform, mask]);
+	}
+
+	// Slides a capsule along: its two centers from the position, and its radius. Returns the new position
+	// and velocity, what it touches (1 floor + 2 wall + 4 ceiling), the normals of the floor and wall, the
+	// floor's velocity, and its body.
+	static func moveCharacter(body : Int, capsule : Array<Float>, position : Vector3, velocity : Vector3, up : Vector3,
+			seconds : Float, floorMaxAngle : Float, floorSnap : Float, maxSlides : Int, mask : Int) : Array<Float> {
+		return command("move_character", [body, capsule, [position.x, position.y, position.z],
+			[velocity.x, velocity.y, velocity.z], [up.x, up.y, up.z], seconds, floorMaxAngle, floorSnap, maxSlides, mask]);
+	}
+}

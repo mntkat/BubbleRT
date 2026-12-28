@@ -117,6 +117,10 @@ echo Building Renderer extension...
 call "%ROOT%extensions\renderer\build.bat"
 if errorlevel 1 exit /b 1
 
+echo Building Box3D extension...
+call "%ROOT%extensions\box3d\build.bat"
+if errorlevel 1 exit /b 1
+
 echo Building the browser plugin...
 call "%ROOT%plugins\npapi\build.bat"
 if errorlevel 1 exit /b 1
@@ -138,6 +142,10 @@ if /i "%1"=="test" (
 	"%OUT%\BubbleRT.exe" build "%ROOT%tests\extensions\scene\scene.fzproj" -o "%OUT%\test-output\scene.fzx" >nul
 	if errorlevel 1 exit /b 1
 	"%OUT%\BubbleRT.exe" run "%OUT%\test-output\scene.fzx"
+	if errorlevel 1 exit /b 1
+	"%OUT%\BubbleRT.exe" build "%ROOT%tests\extensions\physics\physics.fzproj" -o "%OUT%\test-output\physics.fzx" >nul
+	if errorlevel 1 exit /b 1
+	"%OUT%\BubbleRT.exe" run "%OUT%\test-output\physics.fzx"
 	if errorlevel 1 exit /b 1
 	rem The browser plugin's side of an app, without a browser. The app is given a file and a folder that
 	rem it must not get at. AppContainers, which it needs, came with Windows 8.

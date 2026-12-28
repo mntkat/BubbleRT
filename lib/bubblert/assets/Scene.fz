@@ -4,6 +4,7 @@
 #import "./Scene/GameObject.fz"
 #import "./Scene/Transforms.fz"
 #import "./Scene/Components3D.fz"
+#import "./Scene/Physics3D.fz"
 #import "./Scene/Components2D.fz"
 #import "./Scene/SceneRenderer.fz"
 #import "./Scene/SceneFile.fz"

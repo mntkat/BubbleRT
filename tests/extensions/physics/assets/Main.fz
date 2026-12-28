@@ -1,0 +1,629 @@
+// Run by build.bat test and build_web.py test. Physics in scenes, in a window that is never opened. The
+// numbers at the end are the same on every system that rounds as IEEE 754 says.
+#import "bubblert://Scene.fz"
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+using BubbleRT.Scene;
+
+var LuaString : Any = require("string");
+var STEP := 1.0 / 60;
+var checks := 0;
+
+func check(ok : Bool, what : String) : Void {
+	checks++;
+	if (!ok) throw new Error(what);
+}
+
+func near(a : Float, b : Float, what : String, by : Float = 0.02) : Void {
+	check(LuaMath.abs(a - b) <= by, what + ": got " + a + ", expected " + b);
+}
+
+func fails(what : () -> Void) : String {
+	try {
+		what();
+	} catch (e) {
+		return "" + e;
+	}
+	return "";
+}
+
+class Stage {
+	var tree : SceneTree = new SceneTree();
+	var scene : SceneRoot;
+
+	constructor() {
+		tree.root.headless = true;
+		reset();
+	}
+
+	func reset() : Void {
+		if (scene != null) scene.destroy();
+		scene = new SceneRoot();
+		tree.root.addChild(scene);
+		tree.process(0.0);
+	}
+
+	func run(ticks : Int) : Void { for (var i := 0; i < ticks; i++) tree.process(STEP); }
+
+	func object(name : String, at : Vector3) : GameObject {
+		var o := new GameObject(name);
+		o.addComponent(SpatialTransform).position = at;
+		scene.addGameObject(o);
+		return o;
+	}
+
+	func floor() : GameObject {
+		var o := object("Floor", new Vector3());
+		o.addComponent(StaticBody);
+		o.addComponent(WorldBoundaryShape);
+		return o;
+	}
+
+	func wall(at : Vector3, size : Vector3) : GameObject {
+		var o := object("Wall", at);
+		o.addComponent(StaticBody);
+		o.addComponent(BoxShape).size = size;
+		return o;
+	}
+
+	func box(at : Vector3, size : Float = 1.0) : RigidBody {
+		var o := object("Box", at);
+		var body := o.addComponent(RigidBody);
+		o.addComponent(BoxShape).size = new Vector3(size, size, size);
+		return body;
+	}
+}
+
+// Walks with a wish, and falls.
+class Walker extends Behavior {
+	var wish : Vector3 = new Vector3();
+	var jump : Float;
+	func onPhysicsUpdate(deltaTime : Float) : Void {
+		var body := getComponent(CharacterBody);
+		var v := body.velocity;
+		body.velocity = new Vector3(wish.x, body.isOnFloor() ? jump : v.y - 9.8 * deltaTime, wish.z);
+		jump = 0;
+		body.moveAndSlide();
+	}
+}
+
+func addWalker(s : Stage, at : Vector3) : Walker {
+	var o := s.object("Walker", at);
+	o.addComponent(CharacterBody);
+	var shape := o.addComponent(CapsuleShape);
+	shape.radius = 0.4;
+	shape.height = 1.8;
+	return o.addComponent(Walker);
+}
+
+func falling(s : Stage) : Void {
+	// Free fall, with nothing in the way.
+	var body := s.box(new Vector3(0, 100, 0));
+	s.run(60);
+	near(body.transform.position.y, 100 - 4.9, "free fall", 0.15);
+	near(body.linearVelocity.y, -9.8, "falling speed");
+	body.gravityScale = 0;
+	body.linearVelocity = new Vector3(3, 0, 0);
+	s.run(60);
+	near(body.transform.position.x, 3, "drifting");
+	near(body.linearVelocity.y, 0, "no gravity");
+	s.scene.physics.gravity = new Vector3(0, 0, -2);
+	body.gravityScale = 1;
+	s.run(60);
+	near(body.linearVelocity.z, -2, "another gravity");
+
+	// Every shape comes to rest on the floor, at its own height.
+	s.reset();
+	s.floor();
+	var heights : Array<Float> = [0.5, 0.5, 1, 1, 0.5];
+	var bodies : Array<RigidBody> = [];
+	for (var i := 0; i < 5; i++) {
+		var o := s.object("Shape" + i, new Vector3(i * 4 - 8, 3, 0));
+		var b := o.addComponent(RigidBody);
+		b.lockRotation = i == 2;
+		if (i == 0) o.addComponent(BoxShape);
+		if (i == 1) o.addComponent(SphereShape);
+		if (i == 2) o.addComponent(CapsuleShape);
+		if (i == 3) o.addComponent(CylinderShape);
+		if (i == 4) {
+			var points : Array<Vector3> = [];
+			foreach (var x : Any in [-0.5, 0.5]) {
+				foreach (var y : Any in [-0.5, 0.5]) {
+					foreach (var z : Any in [-0.5, 0.5]) points.append(new Vector3(x, y, z));
+				}
+			}
+			o.addComponent(ConvexShape).points = points;
+		}
+		bodies.append(b);
+	}
+	s.run(240);
+	for (var i := 0; i < 5; i++) {
+		near(bodies[i].transform.position.y, heights[i], "resting height of shape " + i);
+		near(bodies[i].transform.position.x, i * 4 - 8, "resting place of shape " + i, 0.05);
+	}
+	check(bodies[0].sleeping, "a body at rest sleeps");
+	check(bodies[0].getCollidingBodies().length == 1 && bodies[0].getCollidingBodies()[0].gameObject.name == "Floor", "colliding bodies");
+	bodies[0].applyCentralImpulse(new Vector3(0, 5, 0));
+	check(!bodies[0].sleeping, "a kick wakes it");
+	near(bodies[0].linearVelocity.y, 5, "a kick");
+	bodies[0].mass = 5;
+	s.run(120);
+	bodies[0].applyCentralImpulse(new Vector3(0, 5, 0));
+	near(bodies[0].linearVelocity.y, 1, "a kick of something heavier");
+	bodies[1].applyTorqueImpulse(new Vector3(0, 0, -1));
+	s.run(30);
+	check(bodies[1].transform.position.x > -3.9, "a ball rolls");
+	near(bodies[1].transform.scale.x, 1, "no scale from rolling", 0.0001);
+	// Pushed in every tick.
+	bodies[4].linearDamp = 0;
+	for (var i := 0; i < 30; i++) {
+		bodies[4].applyCentralForce(new Vector3(0, 19.6, 0));
+		s.run(1);
+	}
+	near(bodies[4].linearVelocity.y, 4.9, "a force against gravity", 0.1);
+}
+
+func shapes(s : Stage) : Void {
+	// A stack, and one that leans too far.
+	s.reset();
+	s.floor();
+	var stack : Array<RigidBody> = [];
+	for (var i := 0; i < 5; i++) stack.append(s.box(new Vector3(0, 0.5 + i, 0)));
+	s.run(180);
+	for (var i := 0; i < 5; i++) near(stack[i].transform.position.y, 0.5 + i, "stack " + i, 0.04);
+
+	// A scaled object, and shapes on children: a table, 2 high.
+	s.reset();
+	s.floor();
+	var big := s.box(new Vector3(-5, 5, 0));
+	big.transform.scale = new Vector3(2, 3, 2);
+	var table := s.object("Table", new Vector3(3, 4, 0));
+	var tableBody := table.addComponent(RigidBody);
+	foreach (var x : Any in [-1, 1]) {
+		var leg := new GameObject("Leg");
+		leg.addComponent(SpatialTransform).position = new Vector3(x, -1, 0);
+		leg.addComponent(BoxShape).size = new Vector3(0.2, 2, 2);
+		table.addChild(leg);
+	}
+	s.run(180);
+	near(big.transform.position.y, 1.5, "a scaled box");
+	near(big.transform.scale.y, 3, "its scale", 0.001);
+	near(table.transform.position.y, 2, "a table on its legs");
+	check(table.getComponentsInChildren(BoxShape).length == 2 && tableBody.getCollidingBodies().length == 1, "it touches the floor once");
+	// Shorter legs, by moving them and by changing them.
+	foreach (var leg in table.getChildren()) leg.transform.position = new Vector3(leg.transform.position.x, -0.5, 0);
+	s.run(120);
+	near(table.transform.position.y, 1.5, "moved legs");
+	foreach (var shape in table.getComponentsInChildren(BoxShape)) shape.size = new Vector3(0.2, 1, 2);
+	s.run(120);
+	near(table.transform.position.y, 1, "short legs");
+	foreach (var shape in table.getComponentsInChildren(BoxShape)) shape.disabled = true;
+	s.run(60);
+	check(table.transform.position.y < 0, "no legs");
+
+	// Given to another body, a shape goes along.
+	s.reset();
+	s.floor();
+	var a := s.object("A", new Vector3(0, 1, 0));
+	var b := s.object("B", new Vector3(5, 1, 0));
+	a.addComponent(RigidBody);
+	b.addComponent(RigidBody);
+	var part := new GameObject("Part");
+	part.addComponent(SpatialTransform);
+	part.addComponent(SphereShape);
+	a.addChild(part);
+	s.run(60);
+	near(a.transform.position.y, 0.5, "a body with a shape");
+	check(b.transform.position.y < -1, "a body without one");
+	b.transform.position = new Vector3(5, 1, 0);
+	b.getComponent(RigidBody).linearVelocity = new Vector3();
+	b.addChild(part);
+	s.run(60);
+	near(b.transform.position.y, 0.5, "it has it now");
+	check(a.transform.position.y < 0, "and the other does not");
+
+	// A slope of triangles, and a mirrored one.
+	foreach (var side : Any in [1, -1]) {
+		s.reset();
+		var hill := s.object("Hill", new Vector3());
+		hill.transform.scale = new Vector3(side, 1, 1);
+		hill.addComponent(StaticBody);
+		hill.addComponent(ConcaveShape).faces = [
+			new Vector3(-10, 5, -10), new Vector3(-10, 5, 10), new Vector3(10, -5, 10),
+			new Vector3(-10, 5, -10), new Vector3(10, -5, 10), new Vector3(10, -5, -10)];
+		var ball := s.object("Ball", new Vector3(0, 1.5, 0));
+		ball.addComponent(RigidBody);
+		ball.addComponent(SphereShape);
+		s.run(90);
+		check(ball.transform.position.x * side > 1, "rolling down triangles, " + side + ": " + ball.transform.position);
+		near(ball.transform.position.y, -ball.transform.position.x * side / 2 + 0.559, "on the triangles, " + side, 0.05);
+	}
+
+	check(fails(() => new RigidBody().mass = 0).contains("mass"), "no mass");
+	s.object("Bad", new Vector3()).addComponent(StaticBody);
+	s.scene.find("Bad").addComponent(BoxShape).size = new Vector3(0, 1, 1);
+	check(fails(() => s.scene.physics.overlapSphere(new Vector3(), 1)).contains("more than zero"), "a flat box");
+}
+
+func materials(s : Stage) : Void {
+	s.reset();
+	var ground := s.floor();
+	var ball := s.object("Ball", new Vector3(0, 5, 0));
+	var body := ball.addComponent(RigidBody);
+	ball.addComponent(SphereShape);
+	body.physicsMaterialOverride = new PhysicsMaterial(1, 0.8);
+	var top := 0.0;
+	s.run(70);
+	for (var i := 0; i < 90; i++) {
+		s.run(1);
+		top = LuaMath.max(top, ball.transform.position.y);
+	}
+	check(top > 2.5 && top < 4.5, "a bounce: " + top);
+	ground.getComponent(StaticBody).physicsMaterialOverride = new PhysicsMaterial(1, 0.8, false, true);
+	s.run(240);
+	near(ball.transform.position.y, 0.5, "an absorbent floor");
+
+	// Sliding: the lower friction counts, unless the other is rough.
+	s.reset();
+	s.floor();
+	var sliders : Array<RigidBody> = [];
+	for (var i := 0; i < 3; i++) {
+		var b := s.box(new Vector3(0, 0.5, i * 3));
+		b.linearVelocity = new Vector3(4, 0, 0);
+		if (i > 0) b.physicsMaterialOverride = new PhysicsMaterial(0);
+		if (i == 2) b.physicsMaterialOverride = new PhysicsMaterial(1, 0, true);
+		sliders.append(b);
+	}
+	s.run(60);
+	check(sliders[0].transform.position.x < 1.5, "friction");
+	near(sliders[1].transform.position.x, 4, "no friction", 0.1);
+	check(sliders[2].transform.position.x < 1.5, "a rough one");
+
+	// A conveyor belt.
+	s.reset();
+	var belt := s.wall(new Vector3(0, -0.5, 0), new Vector3(40, 1, 4));
+	belt.getComponent(StaticBody).constantLinearVelocity = new Vector3(2, 0, 0);
+	var load := s.box(new Vector3(0, 0.5, 0));
+	s.run(120);
+	near(load.linearVelocity.x, 2, "a conveyor belt", 0.1);
+}
+
+func events(s : Stage) : Void {
+	s.reset();
+	var log : Array<String> = [];
+	s.floor();
+	var box := s.box(new Vector3(0, 4, 0));
+	box.onBodyEntered((other) => log.append("+" + other.gameObject.name));
+	box.onBodyExited((other) => log.append("-" + other.gameObject.name));
+	var zone := s.object("Zone", new Vector3(0, 2, 0));
+	var area := zone.addComponent(Area);
+	zone.addComponent(BoxShape).size = new Vector3(2, 1, 2);
+	area.onBodyEntered((other) => log.append("in " + other.gameObject.name));
+	area.onBodyExited((other) => log.append("out " + other.gameObject.name));
+	s.run(1);
+	check(log.length == 0 && !area.hasOverlappingBodies(), "nothing yet");
+	s.run(30);
+	check(log.join(",") == "in Box" && area.overlapsBody(box), "in the area: " + log.join(","));
+	s.run(120);
+	check(log.join(",") == "in Box,+Floor,out Box" || log.join(",") == "in Box,out Box,+Floor", "through it: " + log.join(","));
+	check(area.getOverlappingBodies().length == 0, "empty again");
+	log = [];
+	box.linearVelocity = new Vector3(0, 9, 0);
+	s.run(20);
+	check(log.contains("-Floor") && log.contains("in Box"), "up again: " + log.join(","));
+	// Destroyed inside.
+	log = [];
+	box.transform.position = new Vector3(0, 2, 0);
+	box.linearVelocity = new Vector3();
+	s.run(1);
+	box.gameObject.destroy();
+	s.run(2);
+	check(log[log.length - 1] == "out Box" && !area.hasOverlappingBodies(), "destroyed inside: " + log.join(","));
+
+	zone.destroy();
+	// A handler may destroy the things it is told about.
+	var bomb := s.box(new Vector3(0, 2, 0));
+	bomb.onBodyEntered((other) => {
+		log.append("boom");
+		other.gameObject.destroy();
+		bomb.gameObject.destroy();
+	});
+	log = [];
+	s.run(60);
+	check(log.join(",") == "boom" && s.scene.find("Floor") == null, "destroying: " + log.join(","));
+
+	// Layers: one looking for the other is enough.
+	s.reset();
+	s.floor();
+	var low := s.box(new Vector3(0, 0.5, 0));
+	var high := s.box(new Vector3(0, 3, 0));
+	low.collisionLayer = 2;
+	low.collisionMask = 1;
+	high.collisionLayer = 4;
+	high.collisionMask = 1;
+	s.run(120);
+	near(high.transform.position.y, 0.5, "through another layer");
+	s.reset();
+	s.floor();
+	low = s.box(new Vector3(0, 0.5, 0));
+	high = s.box(new Vector3(0, 3, 0));
+	low.collisionLayer = 0;
+	low.setCollisionLayerValue(2, true);
+	high.collisionLayer = 4;
+	high.setCollisionMaskValue(2, true);
+	check(low.collisionLayer == 2 && high.collisionMask == 3 && high.getCollisionMaskValue(2), "layer numbers");
+	s.run(120);
+	near(high.transform.position.y, 1.5, "on another layer");
+}
+
+func queries(s : Stage) : Void {
+	s.reset();
+	var floor := s.floor();
+	var box := s.box(new Vector3(0, 0.5, 0));
+	var physics := s.scene.physics;
+	var hit := physics.castRay(new Vector3(0, 5, 0), new Vector3(0, -5, 0));
+	check(hit != null && hit.collider == box, "a ray");
+	near(hit.position.y, 1, "where it hit");
+	near(hit.normal.y, 1, "the surface");
+	near(hit.distance, 4, "how far");
+	check(physics.castRay(new Vector3(0, 5, 0), new Vector3(0, -5, 0), Box3D.ALL_LAYERS, box).collider.gameObject == floor, "past the box");
+	check(physics.castRay(new Vector3(0, 5, 0), new Vector3(0, 2, 0)) == null, "a short ray");
+	box.collisionLayer = 8;
+	box.collisionMask = 0;
+	check(physics.castRay(new Vector3(0, 5, 0), new Vector3(0, -5, 0), 1).collider.gameObject == floor, "a ray's layers");
+	check(physics.castRay(new Vector3(0, 5, 0), new Vector3(0, -5, 0), 8).collider == box, "a box that looks for nothing");
+	check(physics.overlapSphere(new Vector3(0, 1.4, 0), 0.5).length == 1, "in a ball");
+	check(physics.overlapSphere(new Vector3(0, 1.6, 0), 0.5).length == 0, "not in a ball");
+	check(physics.overlapBox(new Vector3(0, 1, 0), new Vector3(4, 4, 4)).length == 2, "in a box");
+	check(physics.overlapBox(new Vector3(1.1, 0.7, 0), new Vector3(1, 1, 1), Basis.fromEuler(new Vector3(0, 0, 0.7854))).length == 2, "in a turned box");
+
+	var zone := s.object("Zone", new Vector3(0, 3, 0));
+	zone.addComponent(Area);
+	zone.addComponent(SphereShape);
+	s.run(1);
+	check(physics.castRay(new Vector3(0, 5, 0), new Vector3(0, -5, 0), 9).collider == box, "through an area");
+	check(physics.castRay(new Vector3(0, 5, 0), new Vector3(0, -5, 0), 9, null, true).collider.gameObject == zone, "to an area");
+
+	var eye := s.object("Eye", new Vector3(0, 2, 0));
+	var ray := eye.addComponent(RayCast);
+	ray.targetPosition = new Vector3(0, -5, 0);
+	ray.collisionMask = 8;
+	s.run(1);
+	check(ray.isColliding() && ray.getCollider() == box, "a RayCast");
+	near(ray.getCollisionPoint().y, 1, "where the RayCast hit");
+	eye.transform.rotationDegrees = new Vector3(180, 0, 0);
+	s.run(1);
+	check(!ray.isColliding(), "looking up");
+}
+
+func moving(s : Stage) : Void {
+	// A lift takes a box along.
+	s.reset();
+	var lift := s.object("Lift", new Vector3(0, 0, 0));
+	var liftBody := lift.addComponent(AnimatableBody);
+	lift.addComponent(BoxShape).size = new Vector3(4, 1, 4);
+	var box := s.box(new Vector3(0, 1, 0));
+	s.run(30);
+	for (var i := 0; i < 60; i++) {
+		lift.transform.translate(new Vector3(0.02, 0.05, 0));
+		s.run(1);
+	}
+	near(box.transform.position.y, 4, "up with the lift", 0.05);
+	near(box.transform.position.x, 1.2, "sideways with the lift", 0.1);
+	s.run(120);
+	near(box.transform.position.y, 4, "the lift has stopped", 0.05);
+	near(lift.transform.position.y, 3, "where it was put", 0.0001);
+
+	// Frozen, thawed, put elsewhere, taken out and back.
+	s.reset();
+	s.floor();
+	box = s.box(new Vector3(0, 5, 0));
+	box.freeze = true;
+	s.run(30);
+	near(box.transform.position.y, 5, "frozen", 0);
+	box.freeze = false;
+	s.run(120);
+	near(box.transform.position.y, 0.5, "thawed");
+	box.transform.position = new Vector3(3, 4, 0);
+	s.run(120);
+	near(box.transform.position.x, 3, "put elsewhere");
+	near(box.transform.position.y, 0.5, "and fallen");
+	box.gameObject.active = false;
+	box.transform.position = new Vector3(3, 4, 0);
+	s.run(30);
+	near(box.transform.position.y, 4, "inactive", 0);
+	check(s.scene.physics.overlapSphere(new Vector3(3, 4, 0), 1).length == 0, "not there");
+	box.gameObject.active = true;
+	s.run(120);
+	near(box.transform.position.y, 0.5, "active again");
+	s.tree.root.removeChild(s.scene);
+	s.run(5);
+	s.tree.root.addChild(s.scene);
+	box.transform.position = new Vector3(3, 2, 0);
+	s.run(120);
+	near(box.transform.position.y, 0.5, "in a scene that came back");
+
+	// Below a turned and moved parent.
+	s.reset();
+	s.floor();
+	var parent := s.object("Parent", new Vector3(5, 5, 5));
+	parent.transform.rotationDegrees = new Vector3(0, 90, 0);
+	box = s.box(new Vector3());
+	parent.addChild(box.gameObject);
+	box.transform.position = new Vector3(2, 0, 0);
+	s.run(180);
+	near(box.transform.globalPosition.y, 0.5, "below a parent");
+	near(box.transform.position.x, 2, "from its parent");
+	near(box.transform.globalPosition.z, 3, "in the scene");
+
+	// Fast things do not go through a thin wall.
+	s.reset();
+	s.wall(new Vector3(10, 0, 0), new Vector3(0.1, 4, 4));
+	box = s.box(new Vector3(0, 0, 0), 0.2);
+	box.gravityScale = 0;
+	box.linearVelocity = new Vector3(200, 0, 0);
+	s.run(30);
+	check(box.transform.position.x < 10, "a bullet stops at a wall: " + box.transform.position.x);
+}
+
+func characters(s : Stage) : Void {
+	s.reset();
+	s.floor();
+	var w := addWalker(s, new Vector3(0, 2, 0));
+	var body := w.getComponent(CharacterBody);
+	s.run(90);
+	check(body.isOnFloor() && !body.isOnWall(), "landed");
+	near(w.transform.position.y, 0.9, "standing");
+	near(body.velocity.y, 0, "no speed left");
+	w.wish = new Vector3(3, 0, 0);
+	s.run(60);
+	near(w.transform.position.x, 3, "walking", 0.06);
+	near(w.transform.position.y, 0.9, "on the ground");
+	// Along a wall.
+	s.wall(new Vector3(6, 2, 0), new Vector3(1, 4, 40));
+	w.wish = new Vector3(3, 0, 3);
+	s.run(120);
+	near(w.transform.position.x, 5.1, "stopped by a wall");
+	near(w.transform.position.z, 6, "along the wall", 0.15);
+	check(body.isOnWall() && body.isOnFloor(), "at a wall");
+	near(body.getWallNormal().x, -1, "the wall's side");
+	// Up and down.
+	w.wish = new Vector3();
+	w.jump = 5;
+	s.run(20);
+	check(!body.isOnFloor() && w.transform.position.y > 1.8, "a jump");
+	s.run(60);
+	near(w.transform.position.y, 0.9, "down again");
+	s.wall(new Vector3(5, 2.6, 6), new Vector3(4, 1, 4));
+	w.jump = 5;
+	s.run(8);
+	check(body.velocity.y <= 0, "a low ceiling");
+	near(w.transform.position.y, 1.2, "below it", 0.05);
+
+	// A gentle slope is climbed, stood on and followed down; a steep one is not.
+	foreach (var degrees : Any in [30, 60]) {
+		s.reset();
+		s.floor();
+		var ramp := s.wall(new Vector3(0, 0, 0), new Vector3(20, 1, 10));
+		ramp.transform.rotationDegrees = new Vector3(0, 0, degrees);
+		w = addWalker(s, new Vector3(-6, 1, 0));
+		body = w.getComponent(CharacterBody);
+		w.wish = new Vector3(3, 0, 0);
+		s.run(180);
+		if (degrees == 60) {
+			check(w.transform.position.y < 1.1, "a steep slope: " + w.transform.position);
+			continue;
+		}
+		check(w.transform.position.y > 1.5 && body.isOnFloor(), "up a slope: " + w.transform.position);
+		near(body.getFloorAngle(), 0.5236, "how steep");
+		var at := w.transform.position;
+		w.wish = new Vector3();
+		s.run(120);
+		near(w.transform.position.x, at.x, "standing on a slope", 0.03);
+		w.wish = new Vector3(-3, 0, 0);
+		var left := 0;
+		for (var i := 0; i < 30; i++) {
+			s.run(1);
+			if (!body.isOnFloor()) left++;
+		}
+		check(left == 0, "off the floor on the way down: " + left);
+	}
+
+	// Taken along by a platform, and seen by an area.
+	s.reset();
+	var lift := s.object("Lift", new Vector3(0, -0.5, 0));
+	lift.addComponent(AnimatableBody);
+	lift.addComponent(BoxShape).size = new Vector3(6, 1, 6);
+	w = addWalker(s, new Vector3(0, 1, 0));
+	body = w.getComponent(CharacterBody);
+	var zone := s.object("Zone", new Vector3(2, 3, 0));
+	var area := zone.addComponent(Area);
+	zone.addComponent(SphereShape);
+	s.run(30);
+	for (var i := 0; i < 60; i++) {
+		lift.transform.translate(new Vector3(0.02, 0.03, 0));
+		s.run(1);
+	}
+	near(w.transform.position.x, 1.2, "along with a platform", 0.08);
+	near(w.transform.position.y, 2.7, "up with a platform", 0.08);
+	check(body.isOnFloor(), "still on it");
+	w.transform.position = new Vector3(2, 3, 0);
+	s.run(2);
+	check(area.overlapsBody(body), "a character in an area");
+}
+
+func files(s : Stage) : Void {
+	s.reset();
+	var o := s.object("All", new Vector3(1, 2, 3));
+	var body := o.addComponent(RigidBody);
+	body.mass = 7;
+	body.collisionLayer = 5;
+	body.lockRotation = true;
+	body.linearVelocity = new Vector3(1, 0, 0);
+	body.physicsMaterialOverride = new PhysicsMaterial(0.25, 0.5, true);
+	o.addComponent(BoxShape).size = new Vector3(1, 2, 3);
+	o.addComponent(CapsuleShape).height = 4;
+	o.addComponent(CylinderShape).radius = 2;
+	o.addComponent(ConvexShape).points = [new Vector3(), new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)];
+	o.addComponent(RayCast).targetPosition = new Vector3(0, 0, 9);
+	var ground := s.object("Ground", new Vector3());
+	ground.addComponent(StaticBody);
+	ground.addComponent(WorldBoundaryShape).plane = new Plane(new Vector3(0, 1, 0), 0.5);
+	var saved : Any = Json.parse(Json.stringify(ObjectData.fromObjects(s.scene.getGameObjects())));
+	check(saved[0]["components"][1]["type"] == "sunaba.base3d.physics.RigidBody", "libsunaba's name");
+	s.reset();
+	foreach (var one : Any in saved) s.scene.addGameObject(ObjectData.toObject(one, App.io));
+	var back := s.scene.find("All");
+	var again := back.getComponent(RigidBody);
+	check(again.mass == 7 && again.collisionLayer == 5 && again.lockRotation && again.linearVelocity.x == 1, "a saved body");
+	check(again.physicsMaterialOverride.friction == 0.25 && again.physicsMaterialOverride.rough, "a saved material");
+	check(back.getComponent(BoxShape).size.z == 3 && back.getComponent(CapsuleShape).height == 4, "saved shapes");
+	check(back.getComponent(ConvexShape).points.length == 4 && back.getComponent(RayCast).targetPosition.z == 9, "saved points");
+	near(s.scene.find("Ground").getComponent(WorldBoundaryShape).plane.d, 0.5, "a saved plane", 0);
+	s.run(1);
+	check(s.scene.physics.castRay(new Vector3(50, 5, 0), new Vector3(50, -5, 0)).position.isEqualApprox(new Vector3(50, 0.5, 0)), "a higher floor");
+}
+
+// A heap of things, to the last bit.
+func heap(s : Stage) : String {
+	s.reset();
+	s.floor();
+	var all : Array<GameObject> = [];
+	for (var i := 0; i < 40; i++) {
+		var o := s.object("Piece", new Vector3((i % 3) * 0.7 - 0.7, 1 + i * 0.6, (i % 4) * 0.5 - 0.75));
+		o.transform.rotationDegrees = new Vector3(i * 20, i * 35, 0);
+		o.addComponent(RigidBody).mass = 1 + i % 5;
+		if (i % 4 == 0) o.addComponent(SphereShape);
+		else if (i % 4 == 1) o.addComponent(CapsuleShape).height = 1.5;
+		else if (i % 4 == 2) o.addComponent(CylinderShape).height = 1;
+		else o.addComponent(BoxShape);
+		all.append(o);
+	}
+	var started := LuaClock.clock();
+	s.run(200);
+	print("  200 ticks of 40 bodies: " + LuaMath.floor((LuaClock.clock() - started) * 1000) + " ms");
+	var sum := new Vector3();
+	foreach (var o in all) {
+		check(o.transform.position.y > 0.2, "nothing sinks in");
+		sum = sum.add(o.transform.position);
+	}
+	return LuaString.format("%.6f %.6f %.6f", sum.x, sum.y, sum.z);
+}
+
+var LuaClock : Any = require("os");
+var stage := new Stage();
+falling(stage);
+shapes(stage);
+materials(stage);
+events(stage);
+queries(stage);
+moving(stage);
+characters(stage);
+files(stage);
+var first := heap(stage);
+check(heap(stage) == first, "the same again");
+print("  heap: " + first);
+stage.scene.destroy();
+print("ok: physics, " + checks + " checks");
