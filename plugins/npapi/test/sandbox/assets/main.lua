@@ -29,7 +29,8 @@ check("sound", sdl("open_audio"))
 sdl("stop_audio")
 sdl("close_window")
 local function r(method, ...) return NativeObject.callStatic("Renderer", method, { ... }):asAny() end
-for _, backend in ipairs({ "metal", "gl20", "gl11" }) do
+local windows = package.config:sub(1, 1) == "\\"
+for _, backend in ipairs(windows and { "d3d9", "gl20", "gles2", "gl11" } or { "metal", "gl20", "gl11" }) do
 	check("Renderer " .. backend, r("open_window", 64, 48, "sandbox", backend) and r("present"))
 	check("one window with " .. backend, r("create_window", 64, 48, "other") == 0)
 	check("clipboard is empty with " .. backend, r("get_clipboard") == "")

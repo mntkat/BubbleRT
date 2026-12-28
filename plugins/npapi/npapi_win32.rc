@@ -1,0 +1,28 @@
+// What browsers read about the plugin, before they load it.
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS 0x4
+FILETYPE 0x2
+BEGIN
+	BLOCK "StringFileInfo"
+	BEGIN
+		BLOCK "040904e4"
+		BEGIN
+			VALUE "CompanyName", "BubbleRT"
+			VALUE "FileDescription", "Runs BubbleRT apps (.fzx) in web pages."
+			VALUE "FileExtents", "fzx"
+			VALUE "FileOpenName", "BubbleRT app (*.fzx)"
+			VALUE "FileVersion", "1.0.0"
+			VALUE "InternalName", "npBubbleRT"
+			VALUE "MIMEType", "application/x-bubblert"
+			VALUE "OriginalFilename", PLUGIN_FILE
+			VALUE "ProductName", "BubbleRT"
+			VALUE "ProductVersion", "1.0.0"
+		END
+	END
+	BLOCK "VarFileInfo"
+	BEGIN
+		VALUE "Translation", 0x409, 1252
+	END
+END

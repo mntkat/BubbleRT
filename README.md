@@ -550,11 +550,18 @@ runs:
 
 ## Browser plugin
 
-`plugins/npapi` is an NPAPI plugin for macOS that runs `.fzx` apps in web pages. `build.sh` builds it
-into `build/npapi/BubbleRT.plugin` if it finds the [NPAPI SDK](https://github.com/projg2/npapi-sdk): in
-`$NPAPI_SDK`, or a `npapi-sdk` folder next to BubbleRT or in your home folder. The bundle has a copy of
-the runtime, the core library and the SDL and Renderer extensions in it. To install it, copy it to
-`~/Library/Internet Plug-Ins`, or to a `plugins` folder in the browser profile.
+`plugins/npapi` is an NPAPI plugin for Windows and macOS that runs `.fzx` apps in web pages. `build.bat`
+and `build.sh` build it into `build/npapi` if they find the
+[NPAPI SDK](https://github.com/projg2/npapi-sdk): in `NPAPI_SDK`, or a `npapi-sdk` folder next to BubbleRT
+or in your home folder. It comes with a copy of the runtime, the core library and the SDL and Renderer
+extensions.
+
+- **Windows**: `npBubbleRT.dll` is for 32-bit browsers and `npBubbleRT64.dll` for 64-bit ones. To install
+  it, make a `plugins` folder in the browser profile and copy the DLL and the `BubbleRT` folder there. The
+  64-bit one is only built if there is a newer Visual Studio with C++ too. Apps in a page need Windows 8
+  or later.
+- **macOS**: copy `BubbleRT.plugin` to `~/Library/Internet Plug-Ins`, or to a `plugins` folder in the
+  browser profile.
 
 ```html
 <embed type="application/x-bubblert" src="orbit.fzx" args="--backend gl20" width="640" height="400">
@@ -567,12 +574,17 @@ the runtime, the core library and the SDL and Renderer extensions in it. To inst
 - `Renderer.isEmbedded()` tells an app that it is in a page. It then has one window: `createWindow`
   fails, a second `Window` does not open, and popups and tooltips are drawn inside the main one.
 
-**Apps in a page are not trusted.** Each runs in its own process (`BubbleRT --embed`), in a macOS sandbox
-that it enters before it reads the package. It has no network, cannot start programs, and cannot read or
-write the user's files. `user://` is a folder for the site the app came from, in
-`~/Library/Application Support/BubbleRT/web`. Packages with native extensions are refused. An app
+**Apps in a page are not trusted.** Each runs in its own process (`BubbleRT --embed`), in a sandbox: on
+macOS one that it enters before it reads the package, on Windows an AppContainer that the plugin starts it
+in. It has no network, cannot start programs, and cannot read or write the user's files. `user://` is a
+folder for the site the app came from, in `~/Library/Application Support/BubbleRT/web` or
+`%LOCALAPPDATA%\BubbleRT\web`. Windows also keeps a folder for each site's container in
+`%LOCALAPPDATA%\Packages`, named `bubblert.web.` and a number. The plugin lets app containers read its
+`BubbleRT` folder. Packages with native extensions are refused. An app
 gets the clipboard's text only when the user presses the keys to paste, and can only copy
 just after a click or key press. The process ends when the page or the browser goes.
+
+On Windows the plugin was tested in the 32-bit and 64-bit Pale Moon 35.1.1.
 
 **Pale Moon for Apple silicon** (seen in 35.1.1) refuses every NPAPI plugin, this one included. Its check
 of a plugin's processor type knows only Intel and PowerPC

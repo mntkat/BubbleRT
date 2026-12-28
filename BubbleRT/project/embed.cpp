@@ -9,10 +9,95 @@ bool embed_is_active() {
 	return active;
 }
 
-#ifndef __APPLE__
+#if defined(_WIN32)
+
+#define WIN32_LEAN_AND_MEAN
+#include "../extension/bubblert_embed.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+static String temp_dir;
+
+// The host does this too, unless it ended first. Only a folder named as the plugin names them.
+static void remove_temp() {
+	size_t slash = temp_dir.rfind('/');
+	if (slash != String::npos && temp_dir.compare(slash, 14, "/bubblert-web.") == 0) {
+		fs_remove_dir(temp_dir);
+	}
+}
+
+// The app may never look at its events, so this does not rely on it.
+static DWORD WINAPI watch_host(LPVOID p_lifeline) {
+	char c;
+	DWORD n;
+	while (ReadFile((HANDLE)p_lifeline, &c, 1, &n, NULL) && n > 0) {
+	}
+	Sleep(2000); // It was asked to quit, and may have something to save.
+	remove_temp();
+	TerminateProcess(GetCurrentProcess(), 0);
+	return 0;
+}
+
+// Whether the process is in an AppContainer (Windows 8 and later). Looked up, as the runtime does
+// without advapi32.dll otherwise.
+static bool is_in_container() {
+	typedef BOOL(WINAPI * OpenToken)(HANDLE, DWORD, PHANDLE);
+	typedef BOOL(WINAPI * GetInformation)(HANDLE, int, LPVOID, DWORD, PDWORD);
+	const int token_is_app_container = 29;
+	HMODULE dll = LoadLibraryA("advapi32.dll");
+	OpenToken open_token = dll ? (OpenToken)GetProcAddress(dll, "OpenProcessToken") : NULL;
+	GetInformation get_information = dll ? (GetInformation)GetProcAddress(dll, "GetTokenInformation") : NULL;
+	HANDLE token = NULL;
+	DWORD contained = 0, size = 0;
+	if (!open_token || !get_information || !open_token(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+		return false;
+	}
+	BOOL ok = get_information(token, token_is_app_container, &contained, sizeof(contained), &size);
+	CloseHandle(token);
+	return ok && contained;
+}
+
+// A process cannot put itself in an AppContainer, so on Windows the host starts it in one. It has no
+// capabilities there: no network, and of the files only the system's and what the host gave it.
+bool embed_enter() {
+	unsigned handles[4];
+	EmbedShared *shared = NULL;
+	if (sscanf(fs_get_env(EMBED_ENV).c_str(), "%x %x %x %x", &handles[0], &handles[1], &handles[2], &handles[3]) == 4) {
+		shared = (EmbedShared *)MapViewOfFile((HANDLE)(size_t)handles[0], FILE_MAP_READ, 0, 0, EMBED_HEADER_BYTES);
+	}
+	HANDLE lifeline = (HANDLE)(size_t)handles[3];
+	if (!shared || shared->version != EMBED_VERSION || GetFileType(lifeline) != FILE_TYPE_PIPE) {
+		print_error("--embed is for a program that shows the app, such as the browser plugin.");
+		return false;
+	}
+	UnmapViewOfFile(shared);
+	if (!is_in_container()) {
+		print_error("--embed needs to be started in an AppContainer.");
+		return false;
+	}
+	temp_dir = fs_get_env("BUBBLERT_TEMP_DIR");
+	if (!fs_dir_exists(fs_get_env("BUBBLERT_USER_DIR")) || !fs_dir_exists(temp_dir)) {
+		print_error("--embed needs BUBBLERT_USER_DIR and BUBBLERT_TEMP_DIR to be folders.");
+		return false;
+	}
+	temp_dir = fs_absolute(temp_dir);
+	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+	HANDLE thread = CreateThread(NULL, 0, watch_host, lifeline, 0, NULL);
+	if (!thread) {
+		print_error("Cannot start a thread.");
+		return false;
+	}
+	CloseHandle(thread);
+	atexit(remove_temp);
+	active = true;
+	return true;
+}
+
+#elif !defined(__APPLE__)
 
 bool embed_enter() {
-	print_error("--embed is only supported on macOS.");
+	print_error("--embed is only supported on Windows and macOS.");
 	return false;
 }
 

@@ -116,7 +116,7 @@ typedef struct {
 RdFont *rd_font_open(const char *family, const unsigned char *data, int length, int size, int weight, int italic, char *error);
 void rd_font_close(RdFont *font);
 void rd_font_metrics(const RdFont *font, int *ascent, int *descent);
-/* scale is the pixels in a unit: 1, or 2 on a Retina display. */
+/* scale is the pixels in a unit: 1, or more on a Retina display or in a web page. */
 int rd_font_glyph(RdFont *font, unsigned codepoint, int scale, RdGlyph *out);
 
 void rd_set_error(char *error, const char *format, ...);

@@ -2,6 +2,9 @@
  * rd_window.h).
  */
 #include "rd_window.h"
+#include "../windows/win_embed.h"
+#include <math.h>
+#include <mmsystem.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -24,7 +27,17 @@ static const WCHAR window_class[] = L"BubbleRTRenderer";
 static int class_registered;
 static HCURSOR new_cursor; /* for windows opened after set_cursor */
 
+/* Pixels in a unit of an embedded window. */
+static int embed_scale(void) {
+	int scale = embed_shared()->scale;
+	return scale < 1 ? 1 : scale;
+}
+
+static HWND embed_window; /* an embedded app has one */
+static int embed_mods; /* of the message that is being handled */
+
 static int modifiers(void) {
+	if (embed_active()) return embed_mods;
 	return (GetKeyState(VK_SHIFT) < 0 ? 1 : 0) | (GetKeyState(VK_CONTROL) < 0 ? 2 : 0) |
 			(GetKeyState(VK_MENU) < 0 ? 4 : 0);
 }
@@ -38,11 +51,11 @@ static void button_event(Win *w, int type, int button, LPARAM lp) {
 		e->mods = modifiers();
 	}
 	if (type == EV_BUTTON_DOWN) {
-		if (!w->buttons_down) SetCapture(w->handle);
+		if (!w->buttons_down && !embed_active()) SetCapture(w->handle);
 		w->buttons_down |= 1 << button;
 	} else {
 		w->buttons_down &= ~(1 << button);
-		if (!w->buttons_down) ReleaseCapture();
+		if (!w->buttons_down && !embed_active()) ReleaseCapture();
 	}
 }
 
@@ -50,6 +63,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 	Event *e;
 	Win *w = rd_find_window(hwnd);
 	if (!w) return DefWindowProcW(hwnd, msg, wp, lp); /* it is being made or destroyed */
+	if (embed_active() && (msg == WM_SIZE || msg == WM_MOVE)) return 0; /* the host says how large it is */
 	switch (msg) {
 		case WM_CLOSE:
 			rd_push_event(w, rd_is_main_window(w) ? EV_QUIT : EV_CLOSE);
@@ -92,7 +106,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 				e->mods = modifiers();
 				e->repeat = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && (lp & 0x40000000) != 0;
 			}
-			if (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) break; /* Alt+F4 and the system menu */
+			if ((msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) && !embed_active()) break; /* Alt+F4 and the system menu */
 			return 0;
 		case WM_CHAR: {
 			unsigned code = (unsigned)wp;
@@ -109,7 +123,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 		}
 		case WM_MOUSEMOVE: {
 			int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
-			if (!w->tracking_leave) {
+			if (!w->tracking_leave && embed_active()) {
+				w->tracking_leave = 1; /* the host tells */
+			} else if (!w->tracking_leave) {
 				TRACKMOUSEEVENT track;
 				track.cbSize = sizeof(track);
 				track.dwFlags = TME_LEAVE;
@@ -148,7 +164,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 			POINT p;
 			p.x = (short)LOWORD(lp);
 			p.y = (short)HIWORD(lp);
-			ScreenToClient(hwnd, &p);
+			if (!embed_active()) ScreenToClient(hwnd, &p);
 			e = rd_push_event(w, EV_WHEEL);
 			if (e) {
 				e->x = p.x;
@@ -188,9 +204,18 @@ int rd_sys_create(Win *w, const char *title) {
 	}
 	if (w->flags & FLAG_POPUP) style = WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
 	else if (w->flags & FLAG_RESIZABLE) style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+	if (embed_active()) {
+		/* Never shown. Without a frame, it can be larger than the screen. */
+		style = WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+		w->scale = embed_scale();
+		if (w->flags & FLAG_RESIZABLE) {
+			w->width = embed_shared()->width;
+			w->height = embed_shared()->height;
+		}
+	}
 	rect.left = rect.top = 0;
-	rect.right = w->width;
-	rect.bottom = w->height;
+	rect.right = w->width * w->scale;
+	rect.bottom = w->height * w->scale;
 	AdjustWindowRect(&rect, style, FALSE);
 	wide = rd_widen(title);
 	if (!wide) return 0;
@@ -199,6 +224,7 @@ int rd_sys_create(Win *w, const char *title) {
 			NULL, rd_module, NULL);
 	free(wide);
 	w->cursor = new_cursor;
+	if (embed_active()) embed_window = w->handle;
 	return w->handle != NULL;
 }
 
@@ -213,6 +239,7 @@ unsigned long rd_sys_last_error(void) {
 
 void rd_sys_get_size(Win *w) {
 	RECT rect;
+	if (embed_active()) return;
 	if (GetClientRect(w->handle, &rect) && rect.right > 0 && rect.bottom > 0) {
 		w->width = rect.right;
 		w->height = rect.bottom;
@@ -221,7 +248,7 @@ void rd_sys_get_size(Win *w) {
 
 void rd_sys_position(Win *w) {
 	POINT p = {0, 0};
-	ClientToScreen(w->handle, &p);
+	if (!embed_active()) ClientToScreen(w->handle, &p);
 	w->x = p.x;
 	w->y = p.y;
 }
@@ -233,14 +260,26 @@ static RECT frame_of(HWND hwnd) {
 	return rect;
 }
 
+/* An embedded window was given another size. */
+static void embed_set_size(Win *w, int width, int height, int scale) {
+	SetWindowPos(w->handle, NULL, 0, 0, width * scale, height * scale, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+	rd_window_resized(w, width, height, scale);
+}
+
 int rd_sys_resize(Win *w, int width, int height) {
 	RECT frame = frame_of(w->handle);
+	if (embed_active()) {
+		/* The page says how large a resizable one is. */
+		if (!(w->flags & FLAG_RESIZABLE)) embed_set_size(w, width, height, w->scale);
+		return 1;
+	}
 	return SetWindowPos(w->handle, NULL, 0, 0, width + frame.right - frame.left, height + frame.bottom - frame.top,
 			SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0;
 }
 
 int rd_sys_move(Win *w, int x, int y) {
 	RECT frame = frame_of(w->handle);
+	if (embed_active()) return 1;
 	return SetWindowPos(w->handle, NULL, x + frame.left, y + frame.top, 0, 0,
 			SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != 0;
 }
@@ -253,6 +292,7 @@ int rd_sys_center(Win *win, const Win *other) {
 	MONITORINFO monitor;
 	RECT area, rect;
 	int w, h, x, y;
+	if (embed_active()) return 1;
 	monitor.cbSize = sizeof(monitor);
 	if (!GetWindowRect(win->handle, &rect) ||
 			!GetMonitorInfo(MonitorFromWindow(other ? other->handle : win->handle, MONITOR_DEFAULTTONEAREST), &monitor)) {
@@ -330,6 +370,7 @@ int rd_sys_shape(Win *w, const unsigned char *rgb, int width, int height, const 
 }
 
 void rd_sys_show(Win *w) {
+	if (embed_active()) return;
 	if (w->flags & FLAG_POPUP) {
 		SetWindowPos(w->handle, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 		return;
@@ -353,8 +394,46 @@ int rd_sys_set_title(Win *w, const char *title) {
 	return ok;
 }
 
+static void embed_pump(void) {
+	static const EmbedMessage none;
+	EmbedMessage m = none;
+	Win *w = embed_window ? rd_find_window(embed_window) : NULL;
+	int i;
+	if (!w) return;
+	while (!rd_events_full() && embed_receive(&m)) {
+		embed_mods = (int)m.mods;
+		switch (m.type) {
+			case EMBED_KEY:
+				window_proc(w->handle, (UINT)m.a, (WPARAM)m.b, (LPARAM)m.c);
+				break;
+			case EMBED_MOUSE:
+				window_proc(w->handle, (UINT)m.a, MAKEWPARAM(0, m.b), MAKELPARAM((int)floor(m.x), (int)floor(m.y)));
+				break;
+			case EMBED_TEXT:
+				for (i = 0; i < 8 && m.text[i]; ++i) window_proc(w->handle, WM_CHAR, m.text[i], 0);
+				break;
+			case EMBED_FOCUS:
+				if (!m.a) w->buttons_down = 0;
+				rd_push_event(w, m.a ? EV_FOCUS_GAINED : EV_FOCUS_LOST);
+				break;
+			case EMBED_QUIT:
+				rd_push_event(w, EV_QUIT);
+				break;
+		}
+	}
+	/* Looked at each time, as a message may have come before the window opened. */
+	if (w->flags & FLAG_RESIZABLE) {
+		if (w->width != embed_shared()->width || w->height != embed_shared()->height || w->scale != embed_scale()) {
+			embed_set_size(w, embed_shared()->width, embed_shared()->height, embed_scale());
+		}
+	} else if (w->scale != embed_scale()) {
+		embed_set_size(w, w->width, w->height, embed_scale());
+	}
+}
+
 void rd_sys_pump(void) {
 	MSG msg;
+	if (embed_active()) embed_pump();
 	while (!rd_events_full() && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
 		TranslateMessage(&msg);
 		DispatchMessageW(&msg);
@@ -362,6 +441,11 @@ void rd_sys_pump(void) {
 }
 
 void rd_sys_wait(int milliseconds) {
+	if (embed_active()) {
+		HANDLE sent = embed_link()->sent;
+		MsgWaitForMultipleObjects(1, &sent, FALSE, (DWORD)milliseconds, QS_ALLINPUT);
+		return;
+	}
 	MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)milliseconds, QS_ALLINPUT);
 }
 
@@ -371,7 +455,12 @@ void rd_sys_set_cursor(Win *w, int shape) {
 		IDC_ARROW, IDC_NO, IDC_SIZENS, IDC_SIZEWE, IDC_SIZENESW, IDC_SIZENWSE, IDC_SIZEALL, IDC_SIZENS, IDC_SIZEWE,
 		IDC_HELP
 	};
-	HCURSOR cursor = LoadCursor(NULL, shapes[shape]);
+	HCURSOR cursor;
+	if (embed_active()) {
+		embed_send(EMBED_CURSOR, shape, 0, 0, 0, 0);
+		return;
+	}
+	cursor = LoadCursor(NULL, shapes[shape]);
 	if (!cursor) cursor = LoadCursor(NULL, IDC_ARROW);
 	if (w) w->cursor = cursor;
 	else new_cursor = cursor;
@@ -379,8 +468,16 @@ void rd_sys_set_cursor(Win *w, int shape) {
 }
 
 int rd_sys_set_clipboard(Win *w, const char *text) {
-	WCHAR *wide = rd_widen(text);
+	WCHAR *wide;
 	int ok = 0;
+	if (embed_active()) {
+		/* The host decides whether it gets there. */
+		if (strlen(text) >= EMBED_TEXT_BYTES) return 0;
+		strcpy(embed_shared()->copy, text);
+		embed_send(EMBED_COPY, 0, 0, 0, 0, 0);
+		return 1;
+	}
+	wide = rd_widen(text);
 	if (wide) {
 		size_t bytes = (wcslen(wide) + 1) * sizeof(WCHAR);
 		HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
@@ -402,6 +499,12 @@ int rd_sys_set_clipboard(Win *w, const char *text) {
 char *rd_sys_get_clipboard(Win *w) {
 	HANDLE memory;
 	char *text = NULL;
+	if (embed_active()) {
+		text = (char *)malloc(EMBED_TEXT_BYTES);
+		if (text) memcpy(text, embed_shared()->paste, EMBED_TEXT_BYTES);
+		if (text) text[EMBED_TEXT_BYTES - 1] = 0;
+		return text;
+	}
 	if (!OpenClipboard(w ? w->handle : NULL)) return NULL;
 	memory = GetClipboardData(CF_UNICODETEXT);
 	if (memory) {
@@ -451,8 +554,37 @@ void rd_sys_shutdown(void) {
 }
 
 int rd_sys_embedded(void) {
-	return 0;
+	return embed_active();
+}
+
+/* A hidden window does not wait for the display, so its frames keep the time one would. */
+static void keep_time(void) {
+	static double due;
+	double now = rd_sys_ticks();
+	if (!due) timeBeginPeriod(1); /* for as long as the process lives */
+	if (due > now) Sleep((DWORD)(due - now + 0.5));
+	due = (due > now - 100 ? due : now) + 1000.0 / 60;
 }
 
 void rd_sys_show_frame(const Win *w, int (*read)(int x, int y, int w, int h, unsigned char *rgb)) {
+	static unsigned char *rgb;
+	static size_t capacity;
+	int width = w->width * w->scale, height = w->height * w->scale, slot;
+	size_t n = (size_t)width * height, i;
+	unsigned char *out = embed_begin_frame(width, height, &slot);
+	const unsigned char *in;
+	if (out && capacity < n) {
+		free(rgb);
+		rgb = (unsigned char *)malloc(n * 3);
+		capacity = rgb ? n : 0;
+	}
+	if (out && rgb && read(0, 0, width, height, rgb)) {
+		for (in = rgb, i = 0; i < n; ++i, in += 3, out += 4) {
+			*(DWORD *)out = 0xFF000000u | ((DWORD)in[0] << 16) | ((DWORD)in[1] << 8) | in[2];
+		}
+		embed_end_frame(slot, width, height, w->width, w->height);
+	} else if (out) {
+		InterlockedExchange((volatile LONG *)&embed_shared()->slots[slot], EMBED_SLOT_FREE);
+	}
+	if (w->flags & FLAG_VSYNC) keep_time();
 }

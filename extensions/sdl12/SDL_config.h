@@ -17,4 +17,6 @@
 #include "SDL_config_win32.h"
 #undef SDL_VIDEO_DRIVER_DDRAW
 #undef SDL_AUDIO_DRIVER_DSOUND
+/* sdl_embed_win32.c, under the name of a driver of another system that SDL tries first. */
+#define SDL_VIDEO_DRIVER_QUARTZ 1
 #endif

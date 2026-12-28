@@ -240,13 +240,13 @@ static void select_font_for(RdFont *f, WCHAR c) {
 
 int rd_font_glyph(RdFont *f, unsigned codepoint, int scale, RdGlyph *out) {
 	static const MAT2 identity = {{0, 1}, {0, 0}, {0, 0}, {0, 1}};
+	MAT2 larger = identity;
 	GLYPHMETRICS gm;
 	/* GDI's outlines take UTF-16 units, so characters past U+FFFF show as U+FFFD. */
 	WCHAR c = (WCHAR)(codepoint < 0x10000 ? codepoint : 0xFFFD);
 	DWORD bytes;
 	unsigned char *gray;
 	int pitch, x, y;
-	(void)scale; /* always 1 here */
 	memset(out, 0, sizeof(*out));
 	select_font_for(f, c);
 	memset(&gm, 0, sizeof(gm));
@@ -257,13 +257,19 @@ int rd_font_glyph(RdFont *f, unsigned codepoint, int scale, RdGlyph *out) {
 	}
 	out->advance = gm.gmCellIncX;
 	if (!bytes) return 1; /* A space. */
+	if (scale > 1) {
+		/* The same places in the text, with more pixels. */
+		larger.eM11.value = larger.eM22.value = (short)scale;
+		bytes = GetGlyphOutlineW(f->dc, c, GGO_GRAY8_BITMAP, &gm, 0, NULL, &larger);
+		if (bytes == GDI_ERROR || !bytes) return 0;
+	}
 	gray = (unsigned char *)malloc(bytes);
 	out->width = (int)gm.gmBlackBoxX;
 	out->height = (int)gm.gmBlackBoxY;
 	out->left = gm.gmptGlyphOrigin.x;
 	out->top = gm.gmptGlyphOrigin.y;
 	out->alpha = gray ? (unsigned char *)malloc((size_t)out->width * out->height) : NULL;
-	if (!out->alpha || GetGlyphOutlineW(f->dc, c, GGO_GRAY8_BITMAP, &gm, bytes, gray, &identity) == GDI_ERROR) {
+	if (!out->alpha || GetGlyphOutlineW(f->dc, c, GGO_GRAY8_BITMAP, &gm, bytes, gray, &larger) == GDI_ERROR) {
 		free(gray);
 		free(out->alpha);
 		out->alpha = NULL;

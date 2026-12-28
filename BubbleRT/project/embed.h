@@ -6,7 +6,7 @@
 #include "../core/typedefs.h"
 
 // `BubbleRT --embed`, before anything else: checks what the host gave the process, and gives up
-// the right to anything but reading the system and the runtime, showing frames, playing sound, and
+// (on macOS), or checks that the host took away (on Windows), the right to anything but reading the system and the runtime, showing frames, playing sound, and
 // the app's data folder ($BUBBLERT_USER_DIR). The process ends soon after the host does.
 // Returns false, with a message printed, if any of that fails; the app must not run then.
 bool embed_enter();

@@ -732,6 +732,7 @@ static int is_foreign_backend(const char *name, size_t length) {
 static int open_device(int w, int h, const char *title, const char *list, int flags) {
 	char errors[sizeof(last_error)], error[256];
 	const char *p = list;
+	int vsync = (flags & FLAG_VSYNC) != 0;
 	errors[0] = 0;
 	while (*p) {
 		const char *name = p, *end = strchr(p, ',');
@@ -748,8 +749,11 @@ static int open_device(int w, int h, const char *title, const char *list, int fl
 			}
 			setup_window(win);
 			memset(&info, 0, sizeof(info));
-			if (candidate->open(win->handle, win->width * win->scale, win->height * win->scale, (flags & FLAG_VSYNC) != 0,
-						&info, error)) {
+#ifdef _WIN32
+			/* rd_sys_show_frame keeps the time of embedded frames. */
+			vsync = vsync && !rd_sys_embedded();
+#endif
+			if (candidate->open(win->handle, win->width * win->scale, win->height * win->scale, vsync, &info, error)) {
 				backend = candidate;
 				++generation;
 				if (!(flags & FLAG_HIDDEN)) rd_sys_show(win);

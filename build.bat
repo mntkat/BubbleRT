@@ -81,7 +81,8 @@ if not exist "%OBJ%\main\main.obj" exit /b 1
 echo Linking...
 lib /nologo /out:"%OBJ%\bubblert.lib" "%OBJ%\lua\*.obj" "%OBJ%\core\*.obj" "%OBJ%\script\*.obj" "%OBJ%\io\*.obj" "%OBJ%\extension\*.obj" "%OBJ%\scene\*.obj" "%OBJ%\project\*.obj"
 if errorlevel 1 exit /b 1
-link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\BubbleRT.exe" "%OBJ%\main\main.obj" "%OBJ%\bubblert.lib"
+rem Windows only starts programs that can be moved and have no executable data in the browser plugin's sandbox.
+link /nologo %LFLAGS% /dynamicbase /nxcompat /subsystem:console /out:"%OUT%\BubbleRT.exe" "%OBJ%\main\main.obj" "%OBJ%\bubblert.lib"
 if errorlevel 1 exit /b 1
 link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\bubblert_tests.exe" "%OBJ%\main\test_main.obj" "%OBJ%\bubblert.lib"
 if errorlevel 1 exit /b 1
@@ -116,6 +117,10 @@ echo Building Renderer extension...
 call "%ROOT%extensions\renderer\build.bat"
 if errorlevel 1 exit /b 1
 
+echo Building the browser plugin...
+call "%ROOT%plugins\npapi\build.bat"
+if errorlevel 1 exit /b 1
+
 echo Built %OUT%\BubbleRT.exe
 
 if /i "%1"=="test" (
@@ -130,5 +135,12 @@ if /i "%1"=="test" (
 	if errorlevel 1 exit /b 1
 	"%OUT%\BubbleRT.exe" "%ROOT%tests\extensions\ui_windows.lua"
 	if errorlevel 1 exit /b 1
+	rem The browser plugin's side of an app, without a browser. The app is given a file and a folder that
+	rem it must not get at. AppContainers, which it needs, came with Windows 8.
+	if exist "%OBJ%\npapi\test_player.exe" for %%t in (sandbox input) do (
+		"%OUT%\BubbleRT.exe" build "%ROOT%plugins\npapi\test\%%t\%%t.fzproj" -o "%OUT%\npapi\%%t.fzx" >nul
+		"%OBJ%\npapi\test_player.exe" "%OUT%\npapi\BubbleRT" "%OUT%\npapi\%%t.fzx" "%OUT%\npapi\%%t.bmp" 6 -- "%ROOT%README.md" "%OUT%"
+		if errorlevel 1 exit /b 1
+	)
 )
 exit /b 0
