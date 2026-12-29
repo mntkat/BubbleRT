@@ -47,6 +47,13 @@ MethodDefinition D_METHOD(const char *p_name, const char *p_arg1, const char *p_
 	return md;
 }
 
+MethodDefinition D_METHOD(const char *p_name, const char *p_arg1, const char *p_arg2, const char *p_arg3,
+		const char *p_arg4, const char *p_arg5, const char *p_arg6, const char *p_arg7) {
+	MethodDefinition md = D_METHOD(p_name, p_arg1, p_arg2, p_arg3, p_arg4, p_arg5, p_arg6);
+	md.args.push_back(p_arg7);
+	return md;
+}
+
 // Registration
 
 StringName ClassDB::current_class;

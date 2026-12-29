@@ -222,6 +222,42 @@ class Theme extends Resource {
 	func mergeWith(other : Theme) : Void { call("merge_with", [other]); }
 }
 
+class SyntaxHighlighter extends Resource {
+	constructor(?source : Any) { super(source == null ? null : source); }
+}
+
+class CodeHighlighter extends SyntaxHighlighter {
+	constructor(?source : Any) { super(source == null ? "CodeHighlighter" : source); }
+	get keywordColors() : Dictionary<Any, Any> { return get("keyword_colors"); }
+	set keywordColors(value : Dictionary<Any, Any>) { set("keyword_colors", value); }
+	get memberKeywordColors() : Dictionary<Any, Any> { return get("member_keyword_colors"); }
+	set memberKeywordColors(value : Dictionary<Any, Any>) { set("member_keyword_colors", value); }
+	get numberColor() : Color { return get("number_color"); }
+	set numberColor(value : Color) { set("number_color", value); }
+	get symbolColor() : Color { return get("symbol_color"); }
+	set symbolColor(value : Color) { set("symbol_color", value); }
+	get functionColor() : Color { return get("function_color"); }
+	set functionColor(value : Color) { set("function_color", value); }
+	get memberVariableColor() : Color { return get("member_variable_color"); }
+	set memberVariableColor(value : Color) { set("member_variable_color", value); }
+	get colorRegions() : Dictionary<Any, Any> { return get("color_regions"); }
+	set colorRegions(value : Dictionary<Any, Any>) { set("color_regions", value); }
+	func addKeywordColor(keyword : String, color : Color) : Void { call("add_keyword_color", [keyword, color]); }
+	func removeKeywordColor(keyword : String) : Void { call("remove_keyword_color", [keyword]); }
+	func hasKeywordColor(keyword : String) : Bool { return call("has_keyword_color", [keyword]); }
+	func getKeywordColor(keyword : String) : Color { return call("get_keyword_color", [keyword]); }
+	func clearKeywordColors() : Void { call("clear_keyword_colors"); }
+	func addMemberKeywordColor(memberKeyword : String, color : Color) : Void { call("add_member_keyword_color", [memberKeyword, color]); }
+	func removeMemberKeywordColor(memberKeyword : String) : Void { call("remove_member_keyword_color", [memberKeyword]); }
+	func hasMemberKeywordColor(memberKeyword : String) : Bool { return call("has_member_keyword_color", [memberKeyword]); }
+	func getMemberKeywordColor(memberKeyword : String) : Color { return call("get_member_keyword_color", [memberKeyword]); }
+	func clearMemberKeywordColors() : Void { call("clear_member_keyword_colors"); }
+	func addColorRegion(startKey : String, endKey : String, color : Color, lineOnly : Bool = false) : Void { call("add_color_region", [startKey, endKey, color, lineOnly]); }
+	func removeColorRegion(startKey : String) : Void { call("remove_color_region", [startKey]); }
+	func hasColorRegion(startKey : String) : Bool { return call("has_color_region", [startKey]); }
+	func clearColorRegions() : Void { call("clear_color_regions"); }
+}
+
 class ThemeDB {
 	static func getDefaultTheme() : Theme { return UI.wrap(UI.callStatic("ThemeDB", "get_default_theme", [])); }
 	static func setDefaultTheme(theme : Theme) : Void { UI.callStatic("ThemeDB", "set_default_theme", [theme]); }
@@ -747,6 +783,13 @@ class TextEdit extends TextField {
 	set wrapMode(value : Int) { set("wrap_mode", value); }
 	get scrollVertical() : Float { return get("scroll_vertical"); }
 	set scrollVertical(value : Float) { set("scroll_vertical", value); }
+	get highlightCurrentLine() : Bool { return get("highlight_current_line"); }
+	set highlightCurrentLine(value : Bool) { set("highlight_current_line", value); }
+	get syntaxHighlighter() : SyntaxHighlighter { return UI.wrap(get("syntax_highlighter")); }
+	set syntaxHighlighter(value : SyntaxHighlighter) { set("syntax_highlighter", value); }
+	func getLineSyntaxHighlighting(line : Int) : Dictionary<Any, Any> { return call("get_line_syntax_highlighting", [line]); }
+	func getCaretDrawPos() : Vector2 { return call("get_caret_draw_pos"); }
+	func getLineColumnAtPos(position : Vector2) : Vector2i { return call("get_line_column_at_pos", [position]); }
 	func getLineCount() : Int { return call("get_line_count"); }
 	func getLine(line : Int) : String { return call("get_line", [line]); }
 	func getCaretLine() : Int { return call("get_caret_line"); }
@@ -756,6 +799,151 @@ class TextEdit extends TextField {
 	func onTextChanged(target : Any) : Void { connect("text_changed", target); }
 	// caret_changed()
 	func onCaretChanged(target : Any) : Void { connect("caret_changed", target); }
+}
+
+class CodeEdit extends TextEdit {
+	constructor(?source : Any) { super(source == null ? "CodeEdit" : source); }
+	static get KIND_CLASS() : Int { return 0; }
+	static get KIND_FUNCTION() : Int { return 1; }
+	static get KIND_SIGNAL() : Int { return 2; }
+	static get KIND_VARIABLE() : Int { return 3; }
+	static get KIND_MEMBER() : Int { return 4; }
+	static get KIND_ENUM() : Int { return 5; }
+	static get KIND_CONSTANT() : Int { return 6; }
+	static get KIND_NODE_PATH() : Int { return 7; }
+	static get KIND_FILE_PATH() : Int { return 8; }
+	static get KIND_PLAIN_TEXT() : Int { return 9; }
+	static get KIND_KEYWORD() : Int { return 10; }
+	static get LOCATION_LOCAL() : Int { return 0; }
+	static get LOCATION_PARENT_MASK() : Int { return 256; }
+	static get LOCATION_OTHER_USER_CODE() : Int { return 512; }
+	static get LOCATION_OTHER() : Int { return 1024; }
+	get symbolLookupOnClick() : Bool { return get("symbol_lookup_on_click"); }
+	set symbolLookupOnClick(value : Bool) { set("symbol_lookup_on_click", value); }
+	get symbolTooltipOnHover() : Bool { return get("symbol_tooltip_on_hover"); }
+	set symbolTooltipOnHover(value : Bool) { set("symbol_tooltip_on_hover", value); }
+	get lineFolding() : Bool { return get("line_folding"); }
+	set lineFolding(value : Bool) { set("line_folding", value); }
+	get lineLengthGuidelines() : Array<Any> { return UI.wrap(get("line_length_guidelines")); }
+	set lineLengthGuidelines(value : Array<Any>) { set("line_length_guidelines", value); }
+	get guttersDrawBreakpointsGutter() : Bool { return get("gutters_draw_breakpoints_gutter"); }
+	set guttersDrawBreakpointsGutter(value : Bool) { set("gutters_draw_breakpoints_gutter", value); }
+	get guttersDrawBookmarks() : Bool { return get("gutters_draw_bookmarks"); }
+	set guttersDrawBookmarks(value : Bool) { set("gutters_draw_bookmarks", value); }
+	get guttersDrawExecutingLines() : Bool { return get("gutters_draw_executing_lines"); }
+	set guttersDrawExecutingLines(value : Bool) { set("gutters_draw_executing_lines", value); }
+	get guttersDrawLineNumbers() : Bool { return get("gutters_draw_line_numbers"); }
+	set guttersDrawLineNumbers(value : Bool) { set("gutters_draw_line_numbers", value); }
+	get guttersZeroPadLineNumbers() : Bool { return get("gutters_zero_pad_line_numbers"); }
+	set guttersZeroPadLineNumbers(value : Bool) { set("gutters_zero_pad_line_numbers", value); }
+	get guttersLineNumbersMinDigits() : Int { return get("gutters_line_numbers_min_digits"); }
+	set guttersLineNumbersMinDigits(value : Int) { set("gutters_line_numbers_min_digits", value); }
+	get guttersDrawFoldGutter() : Bool { return get("gutters_draw_fold_gutter"); }
+	set guttersDrawFoldGutter(value : Bool) { set("gutters_draw_fold_gutter", value); }
+	get delimiterStrings() : Array<Any> { return UI.wrap(get("delimiter_strings")); }
+	set delimiterStrings(value : Array<Any>) { set("delimiter_strings", value); }
+	get delimiterComments() : Array<Any> { return UI.wrap(get("delimiter_comments")); }
+	set delimiterComments(value : Array<Any>) { set("delimiter_comments", value); }
+	get codeCompletionEnabled() : Bool { return get("code_completion_enabled"); }
+	set codeCompletionEnabled(value : Bool) { set("code_completion_enabled", value); }
+	get codeCompletionPrefixes() : Array<Any> { return UI.wrap(get("code_completion_prefixes")); }
+	set codeCompletionPrefixes(value : Array<Any>) { set("code_completion_prefixes", value); }
+	get indentSize() : Int { return get("indent_size"); }
+	set indentSize(value : Int) { set("indent_size", value); }
+	get indentUseSpaces() : Bool { return get("indent_use_spaces"); }
+	set indentUseSpaces(value : Bool) { set("indent_use_spaces", value); }
+	get indentAutomatic() : Bool { return get("indent_automatic"); }
+	set indentAutomatic(value : Bool) { set("indent_automatic", value); }
+	get indentAutomaticPrefixes() : Array<Any> { return UI.wrap(get("indent_automatic_prefixes")); }
+	set indentAutomaticPrefixes(value : Array<Any>) { set("indent_automatic_prefixes", value); }
+	get autoBraceCompletionEnabled() : Bool { return get("auto_brace_completion_enabled"); }
+	set autoBraceCompletionEnabled(value : Bool) { set("auto_brace_completion_enabled", value); }
+	get autoBraceCompletionHighlightMatching() : Bool { return get("auto_brace_completion_highlight_matching"); }
+	set autoBraceCompletionHighlightMatching(value : Bool) { set("auto_brace_completion_highlight_matching", value); }
+	get autoBraceCompletionPairs() : Dictionary<Any, Any> { return get("auto_brace_completion_pairs"); }
+	set autoBraceCompletionPairs(value : Dictionary<Any, Any>) { set("auto_brace_completion_pairs", value); }
+	func getIndentLevel(line : Int) : Int { return call("get_indent_level", [line]); }
+	func getFirstNonWhitespaceColumn(line : Int) : Int { return call("get_first_non_whitespace_column", [line]); }
+	func doIndent() : Void { call("do_indent"); }
+	func indentLines() : Void { call("indent_lines"); }
+	func unindentLines() : Void { call("unindent_lines"); }
+	func convertIndent(fromLine : Int = -1, toLine : Int = -1) : Void { call("convert_indent", [fromLine, toLine]); }
+	func addAutoBraceCompletionPair(startKey : String, endKey : String) : Void { call("add_auto_brace_completion_pair", [startKey, endKey]); }
+	func hasAutoBraceCompletionOpenKey(openKey : String) : Bool { return call("has_auto_brace_completion_open_key", [openKey]); }
+	func hasAutoBraceCompletionCloseKey(closeKey : String) : Bool { return call("has_auto_brace_completion_close_key", [closeKey]); }
+	func getAutoBraceCompletionCloseKey(openKey : String) : String { return call("get_auto_brace_completion_close_key", [openKey]); }
+	func setLineAsBreakpoint(line : Int, breakpointed : Bool) : Void { call("set_line_as_breakpoint", [line, breakpointed]); }
+	func isLineBreakpointed(line : Int) : Bool { return call("is_line_breakpointed", [line]); }
+	func clearBreakpointedLines() : Void { call("clear_breakpointed_lines"); }
+	func getBreakpointedLines() : Array<Any> { return UI.wrap(call("get_breakpointed_lines")); }
+	func setLineAsBookmarked(line : Int, bookmarked : Bool) : Void { call("set_line_as_bookmarked", [line, bookmarked]); }
+	func isLineBookmarked(line : Int) : Bool { return call("is_line_bookmarked", [line]); }
+	func clearBookmarkedLines() : Void { call("clear_bookmarked_lines"); }
+	func getBookmarkedLines() : Array<Any> { return UI.wrap(call("get_bookmarked_lines")); }
+	func setLineAsExecuting(line : Int, executing : Bool) : Void { call("set_line_as_executing", [line, executing]); }
+	func isLineExecuting(line : Int) : Bool { return call("is_line_executing", [line]); }
+	func clearExecutingLines() : Void { call("clear_executing_lines"); }
+	func getExecutingLines() : Array<Any> { return UI.wrap(call("get_executing_lines")); }
+	func canFoldLine(line : Int) : Bool { return call("can_fold_line", [line]); }
+	func foldLine(line : Int) : Void { call("fold_line", [line]); }
+	func unfoldLine(line : Int) : Void { call("unfold_line", [line]); }
+	func foldAllLines() : Void { call("fold_all_lines"); }
+	func unfoldAllLines() : Void { call("unfold_all_lines"); }
+	func toggleFoldableLine(line : Int) : Void { call("toggle_foldable_line", [line]); }
+	func toggleFoldableLinesAtCarets() : Void { call("toggle_foldable_lines_at_carets"); }
+	func isLineFolded(line : Int) : Bool { return call("is_line_folded", [line]); }
+	func getFoldedLines() : Array<Any> { return UI.wrap(call("get_folded_lines")); }
+	func createCodeRegion() : Void { call("create_code_region"); }
+	func getCodeRegionStartTag() : String { return call("get_code_region_start_tag"); }
+	func getCodeRegionEndTag() : String { return call("get_code_region_end_tag"); }
+	func setCodeRegionTags(start : String = "region", end_ : String = "endregion") : Void { call("set_code_region_tags", [start, end_]); }
+	func isLineCodeRegionStart(line : Int) : Bool { return call("is_line_code_region_start", [line]); }
+	func isLineCodeRegionEnd(line : Int) : Bool { return call("is_line_code_region_end", [line]); }
+	func addStringDelimiter(startKey : String, endKey : String, lineOnly : Bool = false) : Void { call("add_string_delimiter", [startKey, endKey, lineOnly]); }
+	func removeStringDelimiter(startKey : String) : Void { call("remove_string_delimiter", [startKey]); }
+	func hasStringDelimiter(startKey : String) : Bool { return call("has_string_delimiter", [startKey]); }
+	func clearStringDelimiters() : Void { call("clear_string_delimiters"); }
+	func isInString(line : Int, column : Int = -1) : Int { return call("is_in_string", [line, column]); }
+	func addCommentDelimiter(startKey : String, endKey : String, lineOnly : Bool = false) : Void { call("add_comment_delimiter", [startKey, endKey, lineOnly]); }
+	func removeCommentDelimiter(startKey : String) : Void { call("remove_comment_delimiter", [startKey]); }
+	func hasCommentDelimiter(startKey : String) : Bool { return call("has_comment_delimiter", [startKey]); }
+	func clearCommentDelimiters() : Void { call("clear_comment_delimiters"); }
+	func isInComment(line : Int, column : Int = -1) : Int { return call("is_in_comment", [line, column]); }
+	func getDelimiterStartKey(delimiterIndex : Int) : String { return call("get_delimiter_start_key", [delimiterIndex]); }
+	func getDelimiterEndKey(delimiterIndex : Int) : String { return call("get_delimiter_end_key", [delimiterIndex]); }
+	func getDelimiterStartPosition(line : Int, column : Int) : Vector2 { return call("get_delimiter_start_position", [line, column]); }
+	func getDelimiterEndPosition(line : Int, column : Int) : Vector2 { return call("get_delimiter_end_position", [line, column]); }
+	func setCodeHint(codeHint : String) : Void { call("set_code_hint", [codeHint]); }
+	func setCodeHintDrawBelow(drawBelow : Bool) : Void { call("set_code_hint_draw_below", [drawBelow]); }
+	func getTextForCodeCompletion() : String { return call("get_text_for_code_completion"); }
+	func requestCodeCompletion(force : Bool = false) : Void { call("request_code_completion", [force]); }
+	func addCodeCompletionOption(type : Int, displayText : String, insertText : String, ?textColor : Color, ?icon : Texture2D, ?value : Any, location : Int = 1024) : Void { call("add_code_completion_option", [type, displayText, insertText, textColor == null ? new Color(0.0, 0.0, 0.0, 0.0) : textColor, icon, value, location]); }
+	func updateCodeCompletionOptions(force : Bool) : Void { call("update_code_completion_options", [force]); }
+	func getCodeCompletionOptions() : Array<Any> { return UI.wrap(call("get_code_completion_options")); }
+	func getCodeCompletionOption(index : Int) : Dictionary<Any, Any> { return call("get_code_completion_option", [index]); }
+	func getCodeCompletionSelectedIndex() : Int { return call("get_code_completion_selected_index"); }
+	func setCodeCompletionSelectedIndex(index : Int) : Void { call("set_code_completion_selected_index", [index]); }
+	func confirmCodeCompletion(replace : Bool = false) : Void { call("confirm_code_completion", [replace]); }
+	func cancelCodeCompletion() : Void { call("cancel_code_completion"); }
+	func setSymbolLookupWordAsValid(valid : Bool) : Void { call("set_symbol_lookup_word_as_valid", [valid]); }
+	func getTextForSymbolLookup() : String { return call("get_text_for_symbol_lookup"); }
+	func getTextWithCursorChar(line : Int, column : Int) : String { return call("get_text_with_cursor_char", [line, column]); }
+	func moveLinesUp() : Void { call("move_lines_up"); }
+	func moveLinesDown() : Void { call("move_lines_down"); }
+	func deleteLines() : Void { call("delete_lines"); }
+	func joinLines(lineEnding : String = " ") : Void { call("join_lines", [lineEnding]); }
+	func duplicateSelection() : Void { call("duplicate_selection"); }
+	func duplicateLines() : Void { call("duplicate_lines"); }
+	// breakpoint_toggled(line : Int)
+	func onBreakpointToggled(target : Any) : Void { connect("breakpoint_toggled", target); }
+	// code_completion_requested()
+	func onCodeCompletionRequested(target : Any) : Void { connect("code_completion_requested", target); }
+	// symbol_lookup(symbol : String, line : Int, column : Int)
+	func onSymbolLookup(target : Any) : Void { connect("symbol_lookup", target); }
+	// symbol_hovered(symbol : String, line : Int, column : Int)
+	func onSymbolHovered(target : Any) : Void { connect("symbol_hovered", target); }
+	// symbol_validate(symbol : String)
+	func onSymbolValidate(target : Any) : Void { connect("symbol_validate", target); }
 }
 
 class Window extends Node {
@@ -832,6 +1020,8 @@ class Window extends Node {
 	func onWindowInput(target : Any) : Void { connect("window_input", (value : Any) => target(UI.wrap(value))); }
 	// gui_focus_changed(node : object)
 	func onGuiFocusChanged(target : Any) : Void { connect("gui_focus_changed", (value : Any) => target(UI.wrap(value))); }
+	// gui_mouse_pressed(node : object)
+	func onGuiMousePressed(target : Any) : Void { connect("gui_mouse_pressed", (value : Any) => target(UI.wrap(value))); }
 }
 
 class Popup extends Container {
@@ -1076,6 +1266,68 @@ class ItemList extends Control {
 	func onEmptyClicked(target : Any) : Void { connect("empty_clicked", target); }
 }
 
+class ToolWindow extends Container {
+	constructor(?source : Any) { super(source == null ? "ToolWindow" : source); }
+	static get VIEW_DOCK_PINNED() : Int { return 0; }
+	static get VIEW_DOCK_UNPINNED() : Int { return 1; }
+	static get VIEW_UNDOCK() : Int { return 2; }
+	static get VIEW_FLOAT() : Int { return 3; }
+	static get VIEW_WINDOW() : Int { return 4; }
+	get title() : String { return get("title"); }
+	set title(value : String) { set("title", value); }
+	get icon() : Texture2D { return UI.wrap(get("icon")); }
+	set icon(value : Texture2D) { set("icon", value); }
+	// 0 Left, 1 Top, 2 Right, 3 Bottom.
+	get dockSide() : Int { return get("dock_side"); }
+	set dockSide(value : Int) { set("dock_side", value); }
+	get split() : Bool { return get("split"); }
+	set split(value : Bool) { set("split", value); }
+	// 0 DockPinned, 1 DockUnpinned, 2 Undock, 3 Float, 4 Window.
+	get viewMode() : Int { return get("view_mode"); }
+	set viewMode(value : Int) { set("view_mode", value); }
+	get shortcut() : Int { return get("shortcut"); }
+	set shortcut(value : Int) { set("shortcut", value); }
+	get available() : Bool { return get("available"); }
+	set available(value : Bool) { set("available", value); }
+	get floatSize() : Vector2i { return get("float_size"); }
+	set floatSize(value : Vector2i) { set("float_size", value); }
+	get floatPosition() : Vector2i { return get("float_position"); }
+	set floatPosition(value : Vector2i) { set("float_position", value); }
+	func isFloating() : Bool { return call("is_floating"); }
+	func isActive() : Bool { return call("is_active"); }
+	func activate() : Void { call("activate"); }
+}
+
+class DockContainer extends Container {
+	constructor(?source : Any) { super(source == null ? "DockContainer" : source); }
+	get leftSize() : Int { return get("left_size"); }
+	set leftSize(value : Int) { set("left_size", value); }
+	get leftSplit() : Float { return get("left_split"); }
+	set leftSplit(value : Float) { set("left_split", value); }
+	get topSize() : Int { return get("top_size"); }
+	set topSize(value : Int) { set("top_size", value); }
+	get topSplit() : Float { return get("top_split"); }
+	set topSplit(value : Float) { set("top_split", value); }
+	get rightSize() : Int { return get("right_size"); }
+	set rightSize(value : Int) { set("right_size", value); }
+	get rightSplit() : Float { return get("right_split"); }
+	set rightSplit(value : Float) { set("right_split", value); }
+	get bottomSize() : Int { return get("bottom_size"); }
+	set bottomSize(value : Int) { set("bottom_size", value); }
+	get bottomSplit() : Float { return get("bottom_split"); }
+	set bottomSplit(value : Float) { set("bottom_split", value); }
+	get stripesVisible() : Bool { return get("stripes_visible"); }
+	set stripesVisible(value : Bool) { set("stripes_visible", value); }
+	func getToolWindows() : Array<Any> { return UI.wrap(call("get_tool_windows")); }
+	func getOpenToolWindow(side : Int, split : Bool = false) : ToolWindow { return UI.wrap(call("get_open_tool_window", [side, split])); }
+	func moveToolWindow(tool : ToolWindow, side : Int, split : Bool = false, index : Int = -1) : Void { call("move_tool_window", [tool, side, split, index]); }
+	func toggleToolWindows() : Void { call("toggle_tool_windows"); }
+	func saveLayout() : Dictionary<Any, Any> { return call("save_layout"); }
+	func loadLayout(layout : Dictionary<Any, Any>) : Void { call("load_layout", [layout]); }
+	// layout_changed()
+	func onLayoutChanged(target : Any) : Void { connect("layout_changed", target); }
+}
+
 // Engine objects as the classes above.
 class UI {
 	private static var makers : Dictionary<String, Any>;
@@ -1129,6 +1381,7 @@ class UI {
 		m["StyleBoxLine"] = (n : Any) => new StyleBoxLine(n);
 		m["StyleBoxBarberPole"] = (n : Any) => new StyleBoxBarberPole(n);
 		m["Theme"] = (n : Any) => new Theme(n);
+		m["CodeHighlighter"] = (n : Any) => new CodeHighlighter(n);
 		m["InputEventKey"] = (n : Any) => new InputEventKey(n);
 		m["InputEventMouseButton"] = (n : Any) => new InputEventMouseButton(n);
 		m["InputEventMouseMotion"] = (n : Any) => new InputEventMouseMotion(n);
@@ -1159,6 +1412,7 @@ class UI {
 		m["SpinBox"] = (n : Any) => new SpinBox(n);
 		m["LineEdit"] = (n : Any) => new LineEdit(n);
 		m["TextEdit"] = (n : Any) => new TextEdit(n);
+		m["CodeEdit"] = (n : Any) => new CodeEdit(n);
 		m["Window"] = (n : Any) => new Window(n);
 		m["Popup"] = (n : Any) => new Popup(n);
 		m["PopupPanel"] = (n : Any) => new PopupPanel(n);
@@ -1177,6 +1431,8 @@ class UI {
 		m["MenuButton"] = (n : Any) => new MenuButton(n);
 		m["OptionButton"] = (n : Any) => new OptionButton(n);
 		m["ItemList"] = (n : Any) => new ItemList(n);
+		m["ToolWindow"] = (n : Any) => new ToolWindow(n);
+		m["DockContainer"] = (n : Any) => new DockContainer(n);
 		m["Widget"] = (n : Any) => new Widget(n);
 		return m;
 	}

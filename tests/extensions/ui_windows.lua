@@ -176,6 +176,60 @@ local function check_popups(backend)
 	assert(not r("is_open"), "closed with a popup open")
 end
 
+-- Tool windows: in a window of their own and back, and the turned text on their buttons.
+local function check_dock(backend)
+	local tree = NativeReference.new("SceneTree")
+	local root = tree:get("root"):asObject()
+	root:set("hidden", true) root:set("size", Vector2i.new(400, 300)) root:set("rendering_backend", backend)
+	root:set("position", Vector2i.new(200, 200))
+	local w = NativeObject.new("Widget")
+	assert(call(w, "parse_markup", [[<bxml fullscreen="true"><body>
+		<DockContainer name="dock" fullRect="true" stripesVisible="true">
+			<ToolWindow name="left" title="HHHH"><ColorRect name="fill" color="#00ff00"/></ToolWindow>
+			<ToolWindow name="right" title="HHHH" dockSide="right" visible="false"/>
+		</DockContainer>
+	</body></bxml>]]), call(w, "get_error"))
+	root:call("add_child", { w })
+	local left, main = child(w, "left")
+	local pixels, id, width
+	root:connect("frame_drawn", function() pixels = r("read_pixels", 0, 0, 400, 300) end)
+	child(w, "fill"):connect("draw", function() id, width = r("get_window"), r("get_width") end)
+	local function frame() root:call("queue_redraw", {}) tree:call("process", { 0.016 }) end
+	frame()
+	main = r("get_window")
+	assert(id == main, "docked")
+	-- How many rows and columns of a part of the window are not all one color.
+	local function spread(x, y, w_, h)
+		local function at(px, py) local i = (py * 400 + px) * 3 return pixels:sub(i + 1, i + 3) end
+		local first, x0, x1, y0, y1 = at(x, y), 1e9, -1, 1e9, -1
+		for py = y, y + h - 1 do for px = x, x + w_ - 1 do
+			if at(px, py) ~= first then
+				x0, x1, y0, y1 = math.min(x0, px), math.max(x1, px), math.min(y0, py), math.max(y1, py)
+			end
+		end end
+		return x1 - x0, y1 - y0
+	end
+	left:set("visible", false) frame()
+	for _, x in ipairs({ 2, 386 }) do
+		local across, down = spread(x, 1, 12, 100)
+		assert(down > 20 and across < down / 2, backend .. ": text along the side at " .. x .. ": " .. across .. "x" .. down)
+	end
+	left:set("view_mode", 3) left:set("float_position", Vector2i.new(260, 240)) call(left, "activate") frame() frame()
+	assert(id ~= main and width == 320 and call(left, "is_floating"), "floating")
+	local window = call(left, "get_window")
+	assert(call(window, "is_open") and get(window, "position").x == 260, "its window")
+	local floating = id
+	left:set("view_mode", 4) frame()
+	assert(call(window, "is_open") and id ~= main and get(window, "position").x == 260, "a window like others")
+	left:set("view_mode", 0) frame()
+	assert(id == main and not call(left, "is_floating") and get(left, "visible"), "docked again")
+	assert(not r("select_window", floating) and get(left, "float_position").x == 260, "its window closed")
+	left:set("view_mode", 3) frame()
+	assert(id ~= main, "floating again")
+	call(root, "close")
+	assert(not r("is_open"), "closed with one floating")
+end
+
 -- An app in a web page has one window: popups are drawn in it, and others do not open.
 local function check_embedded(backend)
 	local tree = NativeReference.new("SceneTree")
@@ -220,6 +274,8 @@ for _, name in ipairs(r("get_backends")) do
 			check(name)
 			collectgarbage("collect")
 			check_popups(name)
+			collectgarbage("collect")
+			check_dock(name)
 		end
 		collectgarbage("collect")
 		assert(not r("is_open"), name .. ": still open")

@@ -1,6 +1,6 @@
 // method_bind.h - MethodBind, a C++ method that can be called with Variant arguments.
 //
-// The classes for each method shape (0-6 arguments, const or not, returning a value or not,
+// The classes for each method shape (0-7 arguments, const or not, returning a value or not,
 // static) are in method_bind.gen.h, made by tools/gen_method_bind.py: C++03 has no variadic
 // templates.
 #ifndef FZ_METHOD_BIND_H

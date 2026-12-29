@@ -3,6 +3,8 @@
 #include "../core/scene_tree.h"
 #include "ranges.h"
 
+#include <algorithm>
+
 static const double BLINK_MSEC = 530;
 
 typedef std::vector<uint32_t> Text;
@@ -28,14 +30,15 @@ void TextField::_apply(const Edit &p_edit, bool p_undo) {
 	const Text &out = p_undo ? p_edit.inserted : p_edit.removed, &in = p_undo ? p_edit.removed : p_edit.inserted;
 	text.erase(text.begin() + p_edit.at, text.begin() + p_edit.at + out.size());
 	text.insert(text.begin() + p_edit.at, in.begin(), in.end());
-	caret = p_undo ? p_edit.caret_before : p_edit.at + (int)in.size();
-	anchor = p_undo ? p_edit.anchor_before : caret;
+	caret = p_undo ? p_edit.caret_before : p_edit.caret_after;
+	anchor = p_undo ? p_edit.anchor_before : p_edit.anchor_after;
 	caret_time = SceneTree::get_ticks_msec();
+	_text_edited(p_edit.at, &out, &in);
 	_text_updated(true);
 	_caret_moved();
 }
 
-bool TextField::_replace(int p_from, int p_to, const Text &p_with, bool p_typed) {
+bool TextField::_replace(int p_from, int p_to, const Text &p_with, bool p_typed, int p_caret, int p_anchor) {
 	Edit e;
 	e.at = p_from;
 	e.removed.assign(text.begin() + p_from, text.begin() + p_to);
@@ -64,12 +67,17 @@ bool TextField::_replace(int p_from, int p_to, const Text &p_with, bool p_typed)
 	}
 	e.caret_before = caret;
 	e.anchor_before = anchor;
+	int size = (int)(text.size() - e.removed.size() + e.inserted.size());
+	e.caret_after = p_caret < 0 ? p_from + (int)e.inserted.size() : fz_min(p_caret, size);
+	e.anchor_after = p_anchor < 0 ? e.caret_after : fz_min(p_anchor, size);
 	e.typed = p_typed && e.removed.empty() && e.inserted.size() == 1;
 	redo_stack.clear();
 	Edit *last = undo_stack.empty() ? NULL : &undo_stack.back();
 	// A run of typing is undone together, a word at a time.
 	if (last && e.typed && last->typed && last->at + (int)last->inserted.size() == e.at && last->inserted.back() > ' ') {
 		last->inserted.push_back(e.inserted[0]);
+		last->caret_after = e.caret_after;
+		last->anchor_after = e.anchor_after;
 	} else {
 		undo_stack.push_back(e);
 		if (undo_stack.size() > 1000) {
@@ -93,8 +101,13 @@ void TextField::_set_text(const String &p_text) {
 	redo_stack.clear();
 	caret = fz_min(caret, (int)text.size());
 	anchor = caret;
+	_text_edited(0, NULL, NULL);
 	_text_updated(false);
 	_caret_moved();
+}
+
+void TextField::_type(uint32_t p_char) {
+	_replace(get_selection_from(), get_selection_to(), Text(1, p_char), true);
 }
 
 void TextField::clear() {
@@ -221,54 +234,64 @@ bool TextField::_caret_shown() const {
 	return ((int64_t)phase & 1) == 0;
 }
 
-float TextField::_advance(int p_index) const {
-	uint32_t c = _is_secret() ? 0x2022 : text[p_index];
-	return (float)get_theme_font()->get_char_advance((int)c, get_theme_font_size());
+float TextField::_advance_of(uint32_t p_char, const Font *p_font, int p_size, float p_stop, float p_x) {
+	if (p_char == '\t' && p_stop > 0) {
+		return (floorf(p_x / p_stop) + 1) * p_stop - p_x;
+	}
+	return (float)p_font->get_char_advance((int)p_char, p_size);
 }
 
-float TextField::_width(int p_from, int p_to) const {
+float TextField::_advance(int p_index, float p_x) const {
+	uint32_t c = _is_secret() ? 0x2022 : text[p_index];
+	return _advance_of(c, get_theme_font().ptr(), get_theme_font_size(), _tab_stop(), p_x);
+}
+
+float TextField::_width(int p_from, int p_to, float p_x) const {
 	Ref<Font> font = get_theme_font();
 	int size = get_theme_font_size();
-	float width = 0;
+	float width = 0, stop = _tab_stop();
 	for (int i = p_from; i < p_to; i++) {
-		width += font->get_char_advance((int)(_is_secret() ? 0x2022 : text[i]), size);
+		width += _advance_of(_is_secret() ? 0x2022 : text[i], font.ptr(), size, stop, p_x + width);
 	}
 	return width;
 }
 
-void TextField::_draw_run(int p_from, int p_to, const Vector2 &p_at, bool p_newline) const {
+void TextField::_draw_run(int p_from, int p_to, const Vector2 &p_at, bool p_newline, const Color *p_colors) const {
 	Ref<Font> font = get_theme_font();
 	int size = get_theme_font_size();
 	int from = fz_clamp(get_selection_from(), p_from, p_to), to = fz_clamp(get_selection_to(), p_from, p_to);
 	bool tail = p_newline && get_selection_from() <= p_to && get_selection_to() > p_to; // The newline is selected too.
 	float x = p_at.x;
 	if (from < to || tail) {
-		Vector2 at(x + _width(p_from, from), p_at.y - font->get_ascent(size));
+		float before = _width(p_from, from);
+		Vector2 at(x + before, p_at.y - font->get_ascent(size));
 		if (!has_selection()) {
 			tail = false;
 		}
-		Canvas::fill_rect(Rect2(at, Vector2(_width(from, to) + (tail ? size / 3 : 0), (float)font->get_height(size))),
+		Canvas::fill_rect(Rect2(at, Vector2(_width(from, to, before) + (tail ? size / 3 : 0), (float)font->get_height(size))),
 				get_theme_color("selection_color"));
 	}
-	int stops[4] = { p_from, from, to, p_to };
-	for (int i = 0; i < 3; i++) {
-		Color color = i == 1 ? get_theme_color("font_selected_color") : _font_color();
+	Color plain = _font_color(), selected = get_theme_color("font_selected_color"), color = plain;
+	float stop = _tab_stop(), run_x = x;
+	String run;
+	for (int i = p_from; i < p_to; i++) {
+		uint32_t c = _is_secret() ? 0x2022 : text[i];
+		Color wanted = i >= from && i < to ? selected : p_colors ? p_colors[i - p_from] : plain;
 		// Tabs are gaps, so what is between them is drawn on its own.
-		String run;
-		float run_x = x;
-		for (int c = stops[i]; c < stops[i + 1]; c++) {
-			if (text[c] == '\t') {
-				Canvas::draw_string(font.ptr(), Vector2(run_x, p_at.y), run, size, color);
-				run.clear();
-				x += _advance(c);
-				run_x = x;
-			} else {
-				utf8_append(run, _is_secret() ? 0x2022 : text[c]);
-				x += font->get_char_advance((int)(_is_secret() ? 0x2022 : text[c]), size);
-			}
+		if (c == '\t' || wanted != color) {
+			Canvas::draw_string(font.ptr(), Vector2(run_x, p_at.y), run, size, color);
+			run.clear();
+			color = wanted;
+			run_x = x;
 		}
-		Canvas::draw_string(font.ptr(), Vector2(run_x, p_at.y), run, size, color);
+		x += _advance_of(c, font.ptr(), size, stop, x - p_at.x);
+		if (c == '\t') {
+			run_x = x;
+		} else {
+			utf8_append(run, c);
+		}
 	}
+	Canvas::draw_string(font.ptr(), Vector2(run_x, p_at.y), run, size, color);
 }
 
 void TextField::_gui_input(const Ref<InputEvent> &p_event) {
@@ -312,7 +335,7 @@ void TextField::_gui_input(const Ref<InputEvent> &p_event) {
 	if (!key->get_keycode()) {
 		// Typed text. Ctrl with Alt is AltGr, which types on many keyboards.
 		if (editable && key->get_unicode() >= 32 && key->get_unicode() != 127) {
-			_replace(get_selection_from(), get_selection_to(), Text(1, (uint32_t)key->get_unicode()), true);
+			_type((uint32_t)key->get_unicode());
 			accept_event();
 		}
 		return;
@@ -321,10 +344,12 @@ void TextField::_gui_input(const Ref<InputEvent> &p_event) {
 	bool done = true;
 	switch (key->get_keycode()) {
 		case KEY_LEFT:
-			_move_caret(ctrl ? _word_edge(caret, -1) : has_selection() && !shift ? get_selection_from() : caret - 1, shift);
+			_move_caret(has_selection() && !shift && !ctrl ? get_selection_from()
+							: _visible_position(ctrl ? _word_edge(caret, -1) : caret - 1, -1), shift);
 			break;
 		case KEY_RIGHT:
-			_move_caret(ctrl ? _word_edge(caret, 1) : has_selection() && !shift ? get_selection_to() : caret + 1, shift);
+			_move_caret(has_selection() && !shift && !ctrl ? get_selection_to()
+							: _visible_position(ctrl ? _word_edge(caret, 1) : caret + 1, 1), shift);
 			break;
 		case KEY_HOME:
 			_move_caret(ctrl ? 0 : _line_start(caret), shift);
@@ -465,7 +490,7 @@ void LineEdit::_caret_moved() {
 int LineEdit::_position_at(const Vector2 &p_point) const {
 	float x = _get_start();
 	for (int i = 0; i < (int)text.size(); i++) {
-		float w = _advance(i);
+		float w = _advance(i, 0);
 		if (p_point.x < x + w / 2) {
 			return i;
 		}
@@ -567,7 +592,7 @@ void LineEdit::_bind_methods() {
 // TextEdit
 
 TextEdit::TextEdit() :
-		wrap_mode(0), rows_valid(false), wanted_x(-1) {
+		rows_valid(false), widest(0), wanted_x(-1), wrap_mode(0), highlight_current_line(false), lines(1, 0) {
 	h_scroll = memnew(HScrollBar);
 	h_scroll->set_name("_h_scroll");
 	add_child(h_scroll, false, INTERNAL_MODE_BACK);
@@ -599,6 +624,9 @@ float TextEdit::_row_height() const {
 // The room for text: inside the margins and the scroll bars.
 Rect2 TextEdit::_get_view() const {
 	Rect2 inner = get_theme_stylebox("normal")->get_inner_rect(Rect2(Vector2(), get_size()));
+	float gutter = _get_gutter_width();
+	inner.position.x += gutter;
+	inner.size.x -= gutter;
 	if (v_scroll->is_visible()) {
 		inner.size.x -= v_scroll->get_combined_minimum_size().x;
 	}
@@ -611,36 +639,39 @@ Rect2 TextEdit::_get_view() const {
 
 void TextEdit::_update_rows() {
 	rows.clear();
+	widest = 0;
 	Ref<Font> font = get_theme_font();
-	int size = get_theme_font_size(), count = (int)text.size(), line = 0, from = 0;
-	float limit = wrap_mode ? _get_view().size.x : 0;
-	while (true) {
-		int end = from;
-		float width = 0;
-		int space = -1; // After the last space that fits.
-		bool wrapped = false;
-		for (; end < count && text[end] != '\n'; end++) {
-			width += limit > 0 ? font->get_char_advance((int)text[end], size) : 0;
-			if (limit > 0 && width > limit && end > from) {
-				wrapped = true;
+	int size = get_theme_font_size();
+	float limit = wrap_mode ? _get_view().size.x : 0, stop = _tab_stop();
+	for (int line = 0; line < (int)lines.size(); line++) {
+		if (_is_line_hidden(line)) {
+			continue;
+		}
+		int from = _line_from(line), line_end = _line_to(line);
+		while (true) {
+			int end = from;
+			float width = 0;
+			int space = -1; // After the last space that fits.
+			for (; end < line_end; end++) {
+				float wider = width + _advance_of(text[end], font.ptr(), size, stop, width);
+				if (limit > 0 && wider > limit && end > from) {
+					break;
+				}
+				width = wider;
+				if (text[end] == ' ' || text[end] == '\t') {
+					space = end + 1;
+				}
+			}
+			bool wrapped = end < line_end;
+			if (wrapped && space > from) {
+				end = space;
+			}
+			Row r = { from, end, line };
+			rows.push_back(r);
+			widest = wrap_mode ? 0 : fz_max(widest, width);
+			if (!wrapped) {
 				break;
 			}
-			if (text[end] == ' ' || text[end] == '\t') {
-				space = end + 1;
-			}
-		}
-		if (wrapped && space > from) {
-			end = space;
-		}
-		Row r = { from, end, line };
-		rows.push_back(r);
-		if (!wrapped) {
-			if (end >= count) {
-				break;
-			}
-			line++;
-			from = end + 1;
-		} else {
 			from = end;
 		}
 	}
@@ -649,12 +680,8 @@ void TextEdit::_update_rows() {
 
 void TextEdit::_update_scroll() {
 	for (int i = 0; i < 3; i++) {
-		_update_rows();
-		float widest = 0;
-		if (!wrap_mode) {
-			for (size_t r = 0; r < rows.size(); r++) {
-				widest = fz_max(widest, _width(rows[r].from, rows[r].to));
-			}
+		if (i == 0 || wrap_mode) {
+			_update_rows();
 		}
 		Rect2 inner = get_theme_stylebox("normal")->get_inner_rect(Rect2(Vector2(), get_size()));
 		Rect2 view = _get_view();
@@ -668,7 +695,7 @@ void TextEdit::_update_scroll() {
 		}
 		Vector2 bars(v_scroll->get_combined_minimum_size().x, h_scroll->get_combined_minimum_size().y);
 		v_scroll->_set_rect_internal(Rect2(inner.get_end().x - bars.x, inner.position.y, bars.x, view.size.y));
-		h_scroll->_set_rect_internal(Rect2(inner.position.x, inner.get_end().y - bars.y, view.size.x, bars.y));
+		h_scroll->_set_rect_internal(Rect2(view.position.x, inner.get_end().y - bars.y, view.size.x, bars.y));
 		v_scroll->set_max(fz_max(height, view.size.y));
 		v_scroll->set_page(view.size.y);
 		h_scroll->set_max(fz_max(widest + 2, view.size.x));
@@ -676,6 +703,20 @@ void TextEdit::_update_scroll() {
 		if (same) {
 			break;
 		}
+	}
+}
+
+void TextEdit::_text_edited(int p_at, const Text *p_removed, const Text *p_inserted) {
+	// The lines up to the edit stay.
+	int line = p_removed ? _line_at(p_at) : 0;
+	lines.resize(line + 1);
+	for (int i = lines[line]; i < (int)text.size(); i++) {
+		if (text[i] == '\n') {
+			lines.push_back(i + 1);
+		}
+	}
+	if ((int)highlight_states.size() > line) {
+		highlight_states.resize(line);
 	}
 }
 
@@ -738,8 +779,11 @@ int TextEdit::_position_at(const Vector2 &p_point) const {
 	int row = fz_clamp((int)floorf((p_point.y - view.position.y + (float)v_scroll->get_value()) / _row_height()), 0, (int)rows.size() - 1);
 	float x = view.position.x - (float)h_scroll->get_value();
 	const Row &r = rows[row];
+	float start = x, stop = _tab_stop();
+	Ref<Font> font = get_theme_font();
+	int size = get_theme_font_size();
 	for (int i = r.from; i < r.to; i++) {
-		float w = _advance(i);
+		float w = _advance_of(text[i], font.ptr(), size, stop, x - start);
 		if (p_point.x < x + w / 2) {
 			return i;
 		}
@@ -833,13 +877,29 @@ void TextEdit::_draw() {
 	CanvasState &now = Canvas::get_state();
 	now.clip = now.clip.intersection(Rect2((now.origin + view.position).round(), view.size + Vector2(1, 0)));
 	Vector2 origin = view.position - Vector2((float)h_scroll->get_value(), (float)v_scroll->get_value());
+	if (highlight_current_line) {
+		int line = _line_at(caret);
+		for (int i = _row_of(_line_from(line)); i < (int)rows.size() && rows[i].line == line; i++) {
+			Canvas::fill_rect(Rect2(view.position.x, origin.y + floorf(i * height), view.size.x, height), get_theme_color("current_line_color"));
+		}
+	}
+	_draw_under(view, origin);
 	if (text.empty()) {
 		Canvas::draw_string(font.ptr(), origin + Vector2(0, ascent), placeholder_text, size, get_theme_color("font_placeholder_color"));
 	}
 	int first = fz_max(0, (int)(v_scroll->get_value() / height)), last = first + (int)(view.size.y / height) + 2;
-	for (int i = first; i < last && i < (int)rows.size(); i++) {
-		bool newline = rows[i].to < (int)text.size() && text[rows[i].to] == '\n';
-		_draw_run(rows[i].from, rows[i].to, origin + Vector2(0, floorf(i * height) + ascent), newline);
+	std::vector<Color> colors;
+	for (int i = first, line = -1; i < last && i < (int)rows.size(); i++) {
+		const Row &r = rows[i];
+		bool newline = r.to < (int)text.size() && text[r.to] == '\n';
+		if (r.line != line) {
+			line = r.line;
+			if (!_get_line_colors(line, colors)) {
+				colors.clear();
+			}
+		}
+		_draw_run(r.from, r.to, origin + Vector2(0, floorf(i * height) + ascent), newline,
+				r.to > r.from && !colors.empty() ? &colors[r.from - _line_from(line)] : NULL);
 	}
 	if (editable && _caret_shown()) {
 		int row = _row_of(caret);
@@ -848,46 +908,115 @@ void TextEdit::_draw() {
 				get_theme_color("caret_color"));
 	}
 	Canvas::set_state(saved);
-}
-
-int TextEdit::get_line_count() const {
-	return rows.back().line + 1;
+	_draw_over(view, origin);
 }
 
 String TextEdit::get_line(int p_line) const {
-	String out;
-	for (size_t i = 0; i < rows.size(); i++) {
-		if (rows[i].line == p_line) {
-			out += utf8_encode(text, rows[i].from, rows[i].to);
-		}
-	}
-	return out;
+	return p_line >= 0 && p_line < (int)lines.size() ? utf8_encode(text, _line_from(p_line), _line_to(p_line)) : String();
 }
 
 int TextEdit::get_caret_line() const {
-	return rows[_row_of(caret)].line;
+	return _line_at(caret);
 }
 
 int TextEdit::get_caret_column() const {
-	int at = caret;
-	while (at > 0 && text[at - 1] != '\n') {
-		at--;
-	}
-	return caret - at;
+	return caret - _line_from(_line_at(caret));
 }
 
 void TextEdit::set_caret(int p_line, int p_column) {
-	for (size_t i = 0; i < rows.size(); i++) {
-		if (rows[i].line == p_line) {
-			int end = rows[i].from;
-			while (end < (int)text.size() && text[end] != '\n') {
-				end++;
-			}
-			_move_caret(fz_clamp(rows[i].from + p_column, rows[i].from, end), false);
-			return;
+	if (p_line >= 0 && p_line < (int)lines.size()) {
+		_move_caret(fz_clamp(_line_from(p_line) + p_column, _line_from(p_line), _line_to(p_line)), false);
+	} else {
+		_move_caret((int)text.size(), false);
+	}
+}
+
+int TextEdit::_line_at(int p_at) const {
+	return (int)(std::upper_bound(lines.begin(), lines.end(), p_at) - lines.begin()) - 1;
+}
+
+Vector2 TextEdit::_get_position_of(int p_at) const {
+	int row = _row_of(p_at);
+	return _get_view().position + Vector2(_width(rows[row].from, p_at) - (float)h_scroll->get_value(),
+			floorf(row * _row_height()) - (float)v_scroll->get_value());
+}
+
+int TextEdit::_character_at(const Vector2 &p_point) const {
+	Rect2 view = _get_view();
+	int row = (int)floorf((p_point.y - view.position.y + (float)v_scroll->get_value()) / _row_height());
+	if (!view.has_point(p_point) || row < 0 || row >= (int)rows.size()) {
+		return -1;
+	}
+	float x = p_point.x - view.position.x + (float)h_scroll->get_value(), at = 0;
+	for (int i = rows[row].from; i < rows[row].to; i++) {
+		at += _advance(i, at);
+		if (x < at) {
+			return i;
 		}
 	}
-	_move_caret((int)text.size(), false);
+	return -1;
+}
+
+Vector2i TextEdit::get_line_column_at_pos(const Vector2 &p_position) const {
+	int at = _character_at(p_position);
+	if (at < 0) {
+		return Vector2i(-1, -1);
+	}
+	int line = _line_at(at);
+	return Vector2i(at - _line_from(line), line);
+}
+
+// Colors
+
+void TextEdit::set_syntax_highlighter(const Ref<SyntaxHighlighter> &p_highlighter) {
+	if (syntax_highlighter == p_highlighter) {
+		return;
+	}
+	Callable changed(this, "_highlighter_changed");
+	if (syntax_highlighter.is_valid()) {
+		syntax_highlighter->disconnect("changed", changed);
+	}
+	syntax_highlighter = p_highlighter;
+	if (syntax_highlighter.is_valid()) {
+		syntax_highlighter->connect("changed", changed);
+	}
+	_highlighter_changed();
+}
+
+void TextEdit::_highlighter_changed() {
+	highlight_states.clear();
+	queue_redraw();
+}
+
+bool TextEdit::_get_line_colors(int p_line, std::vector<Color> &r_colors) const {
+	if (syntax_highlighter.is_null()) {
+		return false;
+	}
+	Color plain = _font_color();
+	while ((int)highlight_states.size() < p_line) {
+		int line = (int)highlight_states.size();
+		highlight_states.push_back(syntax_highlighter->highlight(text, _line_from(line), _line_to(line),
+				line ? highlight_states[line - 1] : -1, plain, NULL));
+	}
+	r_colors.assign(_line_to(p_line) - _line_from(p_line), plain);
+	syntax_highlighter->highlight(text, _line_from(p_line), _line_to(p_line), p_line ? highlight_states[p_line - 1] : -1, plain, &r_colors);
+	return true;
+}
+
+Dictionary TextEdit::get_line_syntax_highlighting(int p_line) const {
+	Dictionary out;
+	ERR_FAIL_INDEX_V(p_line, (int)lines.size(), out);
+	std::vector<Color> colors;
+	if (_get_line_colors(p_line, colors)) {
+		for (int i = 0; i < (int)colors.size(); i++) {
+			if (i == 0 || colors[i] != colors[i - 1]) {
+				Dictionary info;
+				info.set("color", colors[i]);
+				out.set(i, info);
+			}
+		}
+	}
+	return out;
 }
 
 void TextEdit::set_scroll_vertical(double p_row) {
@@ -902,6 +1031,12 @@ void TextEdit::_bind_methods() {
 	UI_BIND(TextEdit, Variant::STRING, text);
 	UI_BIND_ENUM(TextEdit, wrap_mode, "None,Boundary");
 	UI_BIND(TextEdit, Variant::FLOAT, scroll_vertical);
+	UI_BIND_BOOL(TextEdit, highlight_current_line);
+	UI_BIND_RES(TextEdit, syntax_highlighter, "SyntaxHighlighter");
+	ClassDB::bind_method(D_METHOD("get_line_syntax_highlighting", "line"), &TextEdit::get_line_syntax_highlighting);
+	ClassDB::bind_method(D_METHOD("get_caret_draw_pos"), &TextEdit::get_caret_draw_pos);
+	ClassDB::bind_method(D_METHOD("get_line_column_at_pos", "position"), &TextEdit::get_line_column_at_pos);
+	ClassDB::bind_method(D_METHOD("_highlighter_changed"), &TextEdit::_highlighter_changed);
 	ClassDB::bind_method(D_METHOD("get_line_count"), &TextEdit::get_line_count);
 	ClassDB::bind_method(D_METHOD("get_line", "line"), &TextEdit::get_line);
 	ClassDB::bind_method(D_METHOD("get_caret_line"), &TextEdit::get_caret_line);

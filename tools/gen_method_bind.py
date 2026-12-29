@@ -9,7 +9,7 @@ templates below:
 
 import os
 
-MAX_ARGS = 6
+MAX_ARGS = 7
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "BubbleRT", "core", "method_bind.gen.h")
