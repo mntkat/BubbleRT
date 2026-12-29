@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "BubbleRT"
 LUA = SRC / "lua5.1.5-main" / "src"
 SDL = SRC / "SDL-1.2-main"
+BOX3D = SRC / "box3d-lite"
 EXT = ROOT / "extensions"
 BUILD = ROOT / "build"
 SITE = BUILD / "web"  # What a web server is given.
@@ -205,6 +206,10 @@ def compile_program(debug, basic):
     ext += compile_all(objects / "web", emcc, c, [EXT / "web" / "web_host.c"])
     renderer = compile_all(objects / "renderer", emcc, c,
             [EXT / "renderer" / f for f in ("renderer.c", "rd_gl.c", "rd_web.c", "rd_font_web.c")])
+    # Without SIMD, which older browsers do not have, and with the same results in all of them.
+    ext += compile_all(objects / "box3d", emcc,
+            [*c, "-ffp-contract=off", "-DBOX3D_DISABLE_SIMD", f"-I{BOX3D / 'include'}", f"-I{BOX3D / 'src'}"],
+            [*sources(BOX3D / "src"), EXT / "box3d" / "box3d_ext.c"])
     sample_source = ROOT / "tests" / "extensions" / "sample" / "sample.c"
     sample = compile_all(objects / "sample", emcc, c, [sample_source])
     sample += compile_all(objects / "sample_pkg", emcc,
@@ -215,8 +220,9 @@ def compile_program(debug, basic):
         return compile_all(objects / name, empp, [*cxx, f"-DSTATIC_EXTENSIONS={listed}"], [EXT / "web" / "static_extensions.cpp"])
 
     sdl12 = ("sdl12", "sdl12_extension_init")
-    site_static = static("static_site", [("renderer", "renderer_extension_init"), sdl12])
-    node_static = static("static_node", [sdl12, ("sample", "sample_extension_init"), ("sample_pkg", "sample_pkg_extension_init")])
+    box3d = ("box3d", "box3d_extension_init")
+    site_static = static("static_site", [("renderer", "renderer_extension_init"), sdl12, box3d])
+    node_static = static("static_node", [sdl12, box3d, ("sample", "sample_extension_init"), ("sample_pkg", "sample_pkg_extension_init")])
 
     for_node = [*core, *ext, *sample, *node_static]
     return [main, *core, *ext, *renderer, *site_static], [main, *for_node], [test_main, *for_node]
@@ -263,10 +269,11 @@ def build(debug):
     if not compiler:
         fail("cannot find the fizzle compiler, fizzle.lua, in ../fizzle/bin or build")
     shutil.copy2(compiler, runtime / "fizzle.lua")
-    for name in ("renderer", "sdl12"):
+    for name in ("renderer", "sdl12", "box3d"):
         (runtime / "extensions" / name).mkdir(parents=True, exist_ok=True)
         shutil.copy2(EXT / name / f"{name}.fzext", runtime / "extensions" / name)
     shutil.copy2(SDL / "COPYING", runtime / "extensions" / "sdl12")
+    shutil.copy2(BOX3D / "LICENSE", runtime / "extensions" / "box3d")
     (runtime / "libraries").mkdir(exist_ok=True)
     pack(ROOT / "lib" / "bubblert" / "bubblert.fzproj", runtime / "libraries" / "bubblert.fzl")
 
@@ -287,17 +294,20 @@ def build(debug):
 
 
 def test():
-    """The tests of the core, and of SDL without a screen. Those that need a browser are put on the site, to
+    """The tests of the core, of physics, and of SDL without a screen. Those that need a browser are put on the site, to
     be opened there: index.html?app=tests/renderer.lua, for one."""
     shutil.copytree(ROOT / "tests" / "extensions", SITE / "tests", ignore=lambda folder, names: [n for n in names if not n.endswith(".lua")],
             dirs_exist_ok=True)
     shutil.copy2(SITE / "runtime" / "fizzle.lua", NODE_DIR)
     shutil.copytree(SITE / "runtime" / "libraries", NODE_DIR / "libraries", dirs_exist_ok=True)
+    pack(ROOT / "tests" / "extensions" / "physics" / "physics.fzproj", SITE / "tests" / "physics.fzx")
     tests = {
         "core": lambda: node("bubblert_tests.js", "/repo/tests", BUBBLERT_HOME="/node"),
         "core, for older browsers": lambda: node("bubblert_tests_basic.js", "/repo/tests", work="work_basic", BUBBLERT_HOME="/node"),
         "sdl12": lambda: node("bubblert.js", "/repo/tests/extensions/sdl12.lua", SDL_VIDEODRIVER="dummy",
                 BUBBLERT_EXTENSIONS="/web/runtime/extensions/sdl12"),
+        "physics": lambda: node("bubblert.js", "run", "/web/tests/physics.fzx",
+                BUBBLERT_EXTENSIONS="/web/runtime/extensions/box3d"),
     }
     failed = []
     with concurrent.futures.ThreadPoolExecutor(len(tests)) as pool:

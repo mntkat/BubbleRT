@@ -199,6 +199,20 @@ class Basis {
 	func toString() : String { return "[X: " + x + ", Y: " + y + ", Z: " + z + "]"; }
 }
 
+// The points p where normal.dot(p) is d.
+class Plane {
+	var normal : Vector3;
+	var d : Float;
+
+	constructor(?normal : Vector3, d : Float = 0.0) {
+		this.normal = normal == null ? new Vector3(0, 1, 0) : normal;
+		this.d = d;
+	}
+
+	func distanceTo(point : Vector3) : Float { return normal.dot(point) - d; }
+	func toString() : String { return "[N: " + normal + ", D: " + d + "]"; }
+}
+
 // A basis and a position.
 class Transform3D {
 	var basis : Basis;

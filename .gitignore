@@ -8,6 +8,8 @@ Release/
 *.suo
 *.user
 *.obj
+# 3D models, not compiler output
+!BubbleRT/box3d-lite/data/meshes/*.obj
 *.pdb
 *.idb
 *.ilk

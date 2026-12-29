@@ -11,6 +11,7 @@ const HERE = new URL('./', import.meta.url);
 const HOME = '/bubblert';
 const RUNTIME_FILES = [
 	'fizzle.lua', 'libraries/bubblert.fzl', 'extensions/renderer/renderer.fzext', 'extensions/sdl12/sdl12.fzext',
+	'extensions/box3d/box3d.fzext',
 ];
 
 // The builds of the runtime, the fastest first.

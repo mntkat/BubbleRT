@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "box3d_extension_init"
+compatibility_minimum = "1.0"
+
+[libraries]
+windows = "bin/bubblert_box3d.dll"
+macos = "bin/libbubblert_box3d.dylib"
+web = "static/box3d"

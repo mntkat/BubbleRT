@@ -156,6 +156,9 @@ echo "Building SDL 1.2 extension..."
 echo "Building Renderer extension..."
 . "$ROOT/extensions/renderer/build.sh"
 
+echo "Building Box3D extension..."
+. "$ROOT/extensions/box3d/build.sh"
+
 echo "Building the browser plugin..."
 . "$ROOT/plugins/npapi/build.sh"
 
@@ -174,10 +177,12 @@ if [ "$RUN_TESTS" = 1 ]; then
 		NAMES+=("$t")
 		PIDS+=($!)
 	done
-	"$OUT/BubbleRT" build "$ROOT/tests/extensions/scene/scene.fzproj" -o "$LOGS/scene.fzx" >/dev/null
-	BUBBLERT_EXTENSIONS="$OUT/extensions" "$OUT/BubbleRT" run "$LOGS/scene.fzx" >"$LOGS/scene.log" 2>&1 &
-	NAMES+=(scene)
-	PIDS+=($!)
+	for t in scene physics; do
+		"$OUT/BubbleRT" build "$ROOT/tests/extensions/$t/$t.fzproj" -o "$LOGS/$t.fzx" >/dev/null
+		BUBBLERT_EXTENSIONS="$OUT/extensions" "$OUT/BubbleRT" run "$LOGS/$t.fzx" >"$LOGS/$t.log" 2>&1 &
+		NAMES+=("$t")
+		PIDS+=($!)
+	done
 	# The browser plugin's side of an app, without a browser. The app is given a file and a folder that
 	# it must not get at.
 	if [ -x "$OUT/npapi/test_player" ]; then

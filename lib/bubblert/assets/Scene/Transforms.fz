@@ -19,6 +19,10 @@ class SpatialTransform extends Behavior {
 	// The global transform, or null when it is out of date, and the same for the Renderer.
 	private var known : Transform3D;
 	private var matrix : ArrayList;
+	// The physics turns it without working out the angles, which nothing may ask for.
+	private var eulerIsOld : Bool;
+	// Goes up whenever it is moved.
+	var _moves : Int = 0;
 
 	get visible() : Bool { return shown; }
 	set visible(value : Bool) { shown = value; }
@@ -42,20 +46,21 @@ class SpatialTransform extends Behavior {
 	}
 
 	// Euler angles in radians, applied in the order YXZ.
-	get rotation() : Vector3 { return euler.copy(); }
+	get rotation() : Vector3 { return angles().copy(); }
 	set rotation(value : Vector3) {
 		euler = value.copy();
+		eulerIsOld = false;
 		axes = Basis.fromEuler(euler).scaledLocal(size);
 		changed();
 	}
 
-	get rotationDegrees() : Vector3 { return euler.scaled(Angle.toDegrees(1)); }
+	get rotationDegrees() : Vector3 { return angles().scaled(Angle.toDegrees(1)); }
 	set rotationDegrees(value : Vector3) { rotation = value.scaled(Angle.toRadians(1)); }
 
 	get scale() : Vector3 { return size.copy(); }
 	set scale(value : Vector3) {
 		size = value.copy();
-		axes = Basis.fromEuler(euler).scaledLocal(size);
+		axes = Basis.fromEuler(angles()).scaledLocal(size);
 		changed();
 	}
 
@@ -64,6 +69,7 @@ class SpatialTransform extends Behavior {
 	set basis(value : Basis) {
 		axes = value.copy();
 		euler = axes.getEuler();
+		eulerIsOld = false;
 		size = axes.getScale();
 		changed();
 	}
@@ -147,7 +153,7 @@ class SpatialTransform extends Behavior {
 	func getData() : Dictionary<String, Any> {
 		var data := super.getData();
 		setProperty(data, "position", place);
-		setProperty(data, "rotation", euler);
+		setProperty(data, "rotation", angles());
 		setProperty(data, "rotationDegrees", rotationDegrees);
 		setProperty(data, "scale", size);
 		if (!shown) data["visible"] = false;
@@ -173,6 +179,25 @@ class SpatialTransform extends Behavior {
 		return known;
 	}
 
+	// From the physics: a rotation, and the global scale it had.
+	func _setGlobal(place : Transform3D, scale : Vector3) : Void {
+		var whole := new Transform3D(place.basis.scaledLocal(scale), place.origin);
+		if (getParentTransform() != null) {
+			globalTransform = whole;
+			return;
+		}
+		this.place = whole.origin;
+		axes = whole.basis;
+		eulerIsOld = true;
+		changed();
+	}
+
+	private func angles() : Vector3 {
+		if (eulerIsOld) euler = axes.getEuler();
+		eulerIsOld = false;
+		return euler;
+	}
+
 	// The same for the Renderer.
 	func _matrix() : ArrayList {
 		var g := _global();
@@ -188,6 +213,7 @@ class SpatialTransform extends Behavior {
 	}
 
 	private func changed() : Void {
+		_moves++;
 		if (gameObject != null) gameObject._moved3D();
 	}
 }

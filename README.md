@@ -4,8 +4,8 @@ A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows, o
 On Windows it is built with Visual C++ 2008 (C++03) and only needs KERNEL32.dll (subsystem 5.00, so
 Windows 2000 and later). On macOS it runs natively, from macOS 11. In a browser it is
 WebAssembly (see [In a web page](#in-a-web-page)). It uses Lua 5.1. Optional native
-extensions provide SDL 1.2 video, input and audio, and a 2D/3D renderer over Direct3D 9 (Windows),
-Metal (macOS), OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1.
+extensions provide SDL 1.2 video, input and audio, a 2D/3D renderer over Direct3D 9 (Windows),
+Metal (macOS), OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1, and 3D physics by Box3D.
 
 It has seven parts:
 
@@ -42,7 +42,7 @@ It also builds the sample native extension (`tests\extensions\sample`) into
 `build\test_extensions` for the tests, copies the fizzle compiler (`..\fizzle\bin\fizzle.lua`) next to the exe when it is newer, and builds the
 core library (`lib\bubblert`) into `build\libraries\bubblert.fzl`. It builds the bundled
 SDL 1.2 sources with the Windows SDK and installs the extension in `build\extensions\sdl12`, and
-builds the renderer extension into `build\extensions\renderer`. `build.bat
+builds the renderer extension into `build\extensions\renderer` and the [Box3D](#physics) one into `build\extensions\box3d`. `build.bat
 debug` makes a debug build. You can also open `BubbleRT.sln` in Visual Studio 2008 and build
 it there: the project is a console app with the same sources and settings.
 
@@ -923,6 +923,48 @@ tree.run();
 Positions, rotations and transforms are given out as copies: write `transform.position = p`, as setting
 `transform.position.x` changes only the copy. For drawing of your own, extend `Visual3D` or `Visual2D` and call `Renderer` in `draw()`.
 
+### Physics
+
+Bodies in a scene fall, collide and are pushed about, by [Box3D](https://box3d.org) in the Box3D extension. A body has the
+shapes on its object and on the objects below it, and `scene.physics` advances after every `onPhysicsUpdate`.
+
+```
+var ground := new GameObject("Ground");
+ground.addComponent(StaticBody);
+ground.addComponent(WorldBoundaryShape);
+scene.addGameObject(ground);
+
+var crate := new GameObject("Crate");
+crate.addComponent(SpatialTransform).position = new Vector3(0, 5, 0);
+crate.addComponent(BoxMesh);
+crate.addComponent(MeshDisplay);
+crate.addComponent(BoxShape);
+var body := crate.addComponent(RigidBody);
+body.mass = 10;
+body.onBodyEntered((other) => print("hit " + other.gameObject.name));
+scene.addGameObject(crate);
+```
+
+| Component | |
+|---|---|
+| `RigidBody` | Moved by the physics: `mass`, `linearVelocity`, `gravityScale`, `linearDamp`, `lockRotation`, `freeze`, `applyCentralImpulse(v)`, `applyForce(v, at)` and so on |
+| `StaticBody` | Stays where it is. With a `constantLinearVelocity` it is a conveyor belt |
+| `AnimatableBody` | A lift or door: move its transform in `onPhysicsUpdate`, and it pushes what is in the way |
+| `CharacterBody` | A player: set its `velocity` and call `moveAndSlide()` in `onPhysicsUpdate`, then ask `isOnFloor()`. It moves as a capsule that fits in its first shape, and does not push bodies |
+| `Area` | Tells what bodies are in it: `onBodyEntered`, `onBodyExited`, `getOverlappingBodies()` |
+| `BoxShape`, `SphereShape`, `CapsuleShape`, `CylinderShape`, `ConvexShape` | What a body is to others, apart from how it looks |
+| `ConcaveShape`, `WorldBoundaryShape` | Triangles, for a `StaticBody` only, and a floor without an end |
+| `RayCast` | What is on a line from the object |
+
+They have libsunaba's names and, for the most part, Godot's meaning: a `PhysicsMaterial` has `friction` and `bounce`, and two things
+meet if the `collisionMask` of either has a layer of the other's `collisionLayer`. There are 31 layers.
+`scene.physics` has the `gravity`, and `castRay(from, to)`, `overlapSphere(center, radius)` and `overlapBox(center, size)`.
+Without a scene, use the `Box3D` class of `bubblert://BubbleRT.fz`. The [Tumble](samples/tumble/assets/Main.fz)
+sample is a pyramid of crates to knock over.
+
+`BubbleRT/box3d-lite` is Box3D 0.2.0, changed so that Visual C++ 2008 can compile it as C++03, while other compilers still take
+it as C. [Its notes](BubbleRT/box3d-lite/vc2008/README.md) tell how. It gives the same results as Box3D does elsewhere.
+
 ### Scene files
 
 `new SceneFile("app://Level.vscn").instance()` makes a scene of a file, and
@@ -968,16 +1010,18 @@ extension. Without the DLLs, these tests are skipped.
 drivers to exercise the installed extension without opening a window or a sound device. It then
 runs `tests/extensions/renderer.lua`, which draws on every backend in hidden windows and checks
 the pixels: edges, text, blending, texture orientation, transforms, depth, lighting and culling. Backends
-that cannot start on the machine are skipped, but at least one must run. `tests/extensions/scene` does the same with scenes.
+that cannot start on the machine are skipped, but at least one must run. `tests/extensions/scene` does the same with scenes,
+and `tests/extensions/physics` tests physics without a window.
 
-`build_web.py test` runs the core and SDL tests as WebAssembly in the Node that comes with Emscripten. The others
+`build_web.py test` runs the core, SDL and physics tests as WebAssembly in the Node that comes with Emscripten. The others
 need a browser: after `python build_web.py serve`, open `http://localhost:8080/?app=tests/renderer.lua`, then
 `ui_windows.lua` and `sdl12.lua`, and each again with `&build=asyncify` and `&build=basic`. The Output pane has an `ok` line for each one that
 passed.
 
 ## Not done yet
 
-- Scenes have one light, and no physics, animation, quaternions, model files or sound that depends on where it is.
+- Physics has no joints, vehicles, soft bodies, axis locks or areas that change gravity.
+- Scenes have one light, and no animation, quaternions, model files or sound that depends on where it is.
 - Packages do not record the libraries they need: `"libraries"` is used at build time only,
   and running an app mounts the installed and `--lib` libraries.
 - Script classes (`NativeObject.new` with a script type other than 0) and Sunaba's other API

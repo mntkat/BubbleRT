@@ -1,0 +1,112 @@
+// A pyramid of crates to knock over, with the Box3D extension.
+//
+//   left button   throw a ball
+//   space         build it again
+//   escape        quit
+//
+// Run with `-- --demo` to have it play and quit by itself.
+#import "bubblert://Scene.fz"
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+using BubbleRT.Scene;
+
+var COLORS : Array<Color> = [new Color(0.85, 0.45, 0.2), new Color(0.9, 0.7, 0.25), new Color(0.35, 0.6, 0.75)];
+
+class Game extends Behavior {
+	var camera : Camera;
+	private var things : Array<GameObject> = [];
+	private var demo : Bool;
+	private var time : Float;
+	private var thrown : Int;
+
+	func onStart() : Void {
+		demo = App.args.contains("--demo");
+		build();
+	}
+
+	func onUpdate(deltaTime : Float) : Void {
+		if (!demo) return;
+		time += deltaTime;
+		var view := scene.viewportSize;
+		if (time > 1 + thrown * 0.7 && thrown < 4) throwBall(new Vector2(view.x * (0.35 + 0.1 * thrown), view.y * 0.5));
+		if (time > 6) gameObject.scene.getTree().quit();
+	}
+
+	func onInput(event : InputEvent) : Void {
+		if (event is InputEventMouseButton && event.isPressed() && event.get("button_index") == 1) {
+			throwBall(scene.getMousePosition());
+		}
+		if (event is InputEventKey && event.isPressed()) {
+			if (event.get("keycode") == Key.SPACE) build();
+			if (event.get("keycode") == Key.ESCAPE) scene.getTree().quit();
+		}
+	}
+
+	private func build() : Void {
+		foreach (var thing in things) thing.destroy();
+		things = [];
+		for (var row := 0; row < 7; row++) {
+			for (var i := 0; i < 9 - row; i++) {
+				var crate := thing("Crate", new Vector3(i - 4 + row * 0.5, 0.5 + row, 0), COLORS[(i + row) % 3]);
+				crate.addComponent(BoxMesh);
+				crate.addComponent(BoxShape);
+				crate.addComponent(RigidBody);
+			}
+		}
+	}
+
+	private func throwBall(point : Vector2) : Void {
+		thrown++;
+		var way := camera.projectRayNormal(point);
+		var ball := thing("Ball", camera.projectRayOrigin(point).add(way), new Color(0.9, 0.9, 0.95));
+		ball.addComponent(SphereMesh);
+		ball.addComponent(SphereShape);
+		var body := ball.addComponent(RigidBody);
+		body.mass = 6;
+		body.linearVelocity = way.scaled(26);
+	}
+
+	private func thing(name : String, at : Vector3, color : Color) : GameObject {
+		var o := new GameObject(name);
+		o.addComponent(SpatialTransform).position = at;
+		o.addComponent(MeshDisplay).material.albedoColor = color;
+		scene.addGameObject(o);
+		things.append(o);
+		return o;
+	}
+}
+
+var scene := new SceneRoot();
+
+var sky := new GameObject("Sky");
+sky.addComponent(WorldEnvironment).backgroundColor = new Color(0.55, 0.7, 0.85);
+scene.addGameObject(sky);
+
+var sun := new GameObject("Sun");
+sun.addComponent(SpatialTransform).rotationDegrees = new Vector3(-50, 30, 0);
+sun.addComponent(DirectionalLight);
+scene.addGameObject(sun);
+
+var ground := new GameObject("Ground");
+ground.addComponent(SpatialTransform);
+ground.addComponent(PlaneMesh).size = new Vector2(60, 60);
+ground.addComponent(MeshDisplay).material.albedoColor = new Color(0.35, 0.5, 0.35);
+ground.addComponent(StaticBody);
+ground.addComponent(WorldBoundaryShape);
+scene.addGameObject(ground);
+
+var eye := new GameObject("Eye");
+eye.addComponent(SpatialTransform).lookAtFromPosition(new Vector3(3, 4.5, 11), new Vector3(0, 3, 0));
+var camera := eye.addComponent(Camera);
+scene.addGameObject(eye);
+
+var game := new GameObject("Game");
+game.addComponent(Game).camera = camera;
+scene.addGameObject(game);
+
+var tree := new SceneTree();
+tree.root.title = "Tumble";
+tree.root.addChild(scene);
+tree.run();

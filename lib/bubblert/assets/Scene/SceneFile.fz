@@ -24,6 +24,7 @@ class DataUtils {
 		if (value is Basis) {
 			return typed(VariantType.Basis, [varToDict(value.x), varToDict(value.y), varToDict(value.z)]);
 		}
+		if (value is Plane) return typed(VariantType.Plane, [value.d, varToDict(value.normal)]);
 		if (value is Transform3D) {
 			return typed(VariantType.Transform3d, [varToDict(value.basis), varToDict(value.origin)]);
 		}
@@ -69,6 +70,7 @@ class DataUtils {
 		if (type == VariantType.Rect2i) return new Rect2i(dictToVar(v[1]), dictToVar(v[2]));
 		if (type == VariantType.Color) return Color.html(v);
 		if (type == VariantType.Basis) return new Basis(dictToVar(v[0]), dictToVar(v[1]), dictToVar(v[2]));
+		if (type == VariantType.Plane) return new Plane(dictToVar(v[1]), v[0]);
 		if (type == VariantType.Transform3d) return new Transform3D(dictToVar(v[0]), dictToVar(v[1]));
 		if (type == VariantType.Transform2d) {
 			var o : Vector2 = dictToVar(v[0]);
@@ -141,6 +143,19 @@ class ComponentTypes {
 		register("sunaba.base3d.mesh.SphereMesh", SphereMesh);
 		register("sunaba.base3d.mesh.PlaneMesh", PlaneMesh);
 		register("sunaba.base3d.mesh.QuadMesh", QuadMesh);
+		register("sunaba.base3d.physics.RigidBody", RigidBody);
+		register("sunaba.base3d.physics.StaticBody", StaticBody);
+		register("sunaba.base3d.physics.AnimatableBody", AnimatableBody);
+		register("sunaba.base3d.physics.CharacterBody", CharacterBody);
+		register("sunaba.base3d.physics.Area", Area);
+		register("sunaba.base3d.physics.BoxShape", BoxShape);
+		register("sunaba.base3d.physics.SphereShape", SphereShape);
+		register("sunaba.base3d.physics.CapsuleShape", CapsuleShape);
+		register("sunaba.base3d.physics.CylinderShape", CylinderShape);
+		register("sunaba.base3d.physics.ConvexShape", ConvexShape);
+		register("sunaba.base3d.physics.ConcaveShape", ConcaveShape);
+		register("sunaba.base3d.physics.WorldBoundaryShape", WorldBoundaryShape);
+		register("sunaba.base3d.physics.RayCast", RayCast);
 		register("sunaba.environment.WorldEnvironment", WorldEnvironment);
 		register("sunaba.base2d.Entity2D", CanvasTransform);
 		register("sunaba.base2d.Camera2D", Camera2D);

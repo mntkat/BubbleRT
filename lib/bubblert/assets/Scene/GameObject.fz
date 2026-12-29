@@ -372,6 +372,7 @@ class GameObject {
 			_setScene(newScene);
 			if (newScene._inTree) _enter();
 		}
+		if (newScene != null && oldScene == newScene && newScene._physics != null) newScene._physics._reparented(this);
 		_sync();
 	}
 
@@ -491,6 +492,9 @@ class SceneRoot extends Node {
 	var _cameras2D : Array<Camera2D> = [];
 	var _lights : Array<DirectionalLight> = [];
 	var _environments : Array<WorldEnvironment> = [];
+	var _physics : PhysicsWorld;
+	// Of the update that is running.
+	var _deltaTime : Float;
 
 	private var objects : Array<GameObject> = [];
 	private var wasReady : Bool;
@@ -575,6 +579,12 @@ class SceneRoot extends Node {
 		return new Vector2(LuaMath.max(1, size.x), LuaMath.max(1, size.y));
 	}
 
+	// Gravity, and what is where. It needs the Box3D extension once there is a body.
+	get physics() : PhysicsWorld {
+		if (_physics == null) _physics = new PhysicsWorld();
+		return _physics;
+	}
+
 	// Input
 
 	// By Godot's key numbers: a letter's or digit's character code, or one of Key's.
@@ -645,6 +655,7 @@ class SceneRoot extends Node {
 		_running = false;
 		_inTree = false;
 		foreach (var o in getGameObjects()) o._leave();
+		if (_physics != null) _physics._close();
 		foreach (var link : Any in links) {
 			var source : BaseObject = link[0];
 			if (!source.isNull()) source.native.getSignal(link[1]).disconnect(link[2]);
@@ -669,12 +680,15 @@ class SceneRoot extends Node {
 		while (sinceTick + 0.000001 >= step) {
 			sinceTick -= step;
 			update(0, step);
+			if (_running && _physics != null) _physics._step(step);
+			if (!_running) return;
 		}
 		update(1, deltaTime);
 		update(2, deltaTime);
 	}
 
 	private func update(which : Int, deltaTime : Float) : Void {
+		_deltaTime = deltaTime;
 		var list := objects;
 		var n := list.length;
 		for (var i := 0; i < n; i++) {
