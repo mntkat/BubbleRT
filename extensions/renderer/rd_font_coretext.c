@@ -52,26 +52,44 @@ static double distance(CTFontDescriptorRef descriptor, CGFloat weight, int itali
 	return fabs(width) * 20 + (!(symbolic & kCTFontTraitItalic) != !italic ? 5 : 0) + fabs(found - weight);
 }
 
-/* The member of a family that is nearest to what was asked for, or NULL without the family. */
-static CTFontRef find_member(CFStringRef family, int size, int weight, int italic) {
+/* The one of a family's members that is nearest to what was asked for, or NULL without any. */
+static CTFontRef open_nearest(CFArrayRef members, int size, int weight, int italic) {
+	CTFontDescriptorRef best = NULL;
+	double nearest = 0;
+	CFIndex i;
+	for (i = 0; i < CFArrayGetCount(members); ++i) {
+		CTFontDescriptorRef member = (CTFontDescriptorRef)CFArrayGetValueAtIndex(members, i);
+		double d = distance(member, ct_weight(weight > 0 ? weight : 400), italic);
+		if (!best || d < nearest) {
+			best = member;
+			nearest = d;
+		}
+	}
+	return best ? CTFontCreateWithFontDescriptor(best, size, NULL) : NULL;
+}
+
+/* A member of a family that Core Text finds by name, or NULL without the family. Core Text goes on
+ * not finding a family that it once did not, even when the fonts have been listed since; a
+ * collection does find it then. */
+static CTFontRef find_member(CFStringRef family, int size, int weight, int italic, int listed) {
 	CFDictionaryRef attributes = CFDictionaryCreate(NULL, (const void **)&kCTFontFamilyNameAttribute,
 			(const void **)&family, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithAttributes(attributes);
-	CFArrayRef members = CTFontDescriptorCreateMatchingFontDescriptors(descriptor, NULL);
+	CFArrayRef members = NULL;
 	CTFontRef font = NULL;
-	if (members) {
-		CTFontDescriptorRef best = NULL;
-		double nearest = 0;
-		CFIndex i;
-		for (i = 0; i < CFArrayGetCount(members); ++i) {
-			CTFontDescriptorRef member = (CTFontDescriptorRef)CFArrayGetValueAtIndex(members, i);
-			double d = distance(member, ct_weight(weight > 0 ? weight : 400), italic);
-			if (!best || d < nearest) {
-				best = member;
-				nearest = d;
-			}
+	if (listed) {
+		CFArrayRef wanted = CFArrayCreate(NULL, (const void **)&descriptor, 1, &kCFTypeArrayCallBacks);
+		CTFontCollectionRef collection = CTFontCollectionCreateWithFontDescriptors(wanted, NULL);
+		if (collection) {
+			members = CTFontCollectionCreateMatchingFontDescriptors(collection);
+			CFRelease(collection);
 		}
-		if (best) font = CTFontCreateWithFontDescriptor(best, size, NULL);
+		CFRelease(wanted);
+	} else {
+		members = CTFontDescriptorCreateMatchingFontDescriptors(descriptor, NULL);
+	}
+	if (members) {
+		font = open_nearest(members, size, weight, italic);
 		CFRelease(members);
 	}
 	CFRelease(descriptor);
@@ -79,23 +97,53 @@ static CTFontRef find_member(CFStringRef family, int size, int weight, int itali
 	return font;
 }
 
-/* Has this process use a family's own files, which are named after it as a rule. */
-static void register_files(const char *family) {
+/* Adds the fonts of a file that are of the family. */
+static void add_members(CFMutableArrayRef members, const char *path, CFStringRef family) {
+	CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
+	CFArrayRef fonts = url ? CTFontManagerCreateFontDescriptorsFromURL(url) : NULL;
+	CFIndex i;
+	for (i = 0; fonts && i < CFArrayGetCount(fonts); ++i) {
+		CTFontDescriptorRef member = (CTFontDescriptorRef)CFArrayGetValueAtIndex(fonts, i);
+		CFStringRef name = (CFStringRef)CTFontDescriptorCopyAttribute(member, kCTFontFamilyNameAttribute);
+		if (!name) continue;
+		if (CFStringCompare(name, family, kCFCompareCaseInsensitive) == kCFCompareEqualTo) CFArrayAppendValue(members, member);
+		CFRelease(name);
+	}
+	if (fonts) CFRelease(fonts);
+	if (url) CFRelease(url);
+}
+
+/* A member of a family from its own files, or NULL. They are named after it as a rule: with its spaces,
+ * or without them, like LucidaGrande.ttc.
+ *
+ * The files are opened and not registered with CTFontManagerRegisterFontsForURL: on macOS 27, once a
+ * program without a bundle has looked for a font, registering one leaves Core Text without its list
+ * of stand-in fonts, and CTFontCreateForString then crashes for any font (see font_for). */
+static CTFontRef open_files(const char *family, CFStringRef name, int size, int weight, int italic) {
 	static const char *const folders[] = {"/System/Library/Fonts/Supplemental", "/System/Library/Fonts", "/Library/Fonts"};
 	static const char *const styles[] = {"", " Bold", " Italic", " Bold Italic"};
 	static const char *const endings[] = {".ttf", ".ttc", ".otf"};
-	char path[1024];
-	int i;
-	if (strchr(family, '/')) return;
-	for (i = 0; i < 3 * 4 * 3; ++i) {
-		CFURLRef url;
-		snprintf(path, sizeof(path), "%s/%s%s%s", folders[i / 12], family, styles[i / 3 % 4], endings[i % 3]);
-		if (access(path, R_OK)) continue;
-		url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
-		if (!url) continue;
-		CTFontManagerRegisterFontsForURL(url, kCTFontManagerScopeProcess, NULL);
-		CFRelease(url);
+	CFMutableArrayRef members;
+	CTFontRef font;
+	char path[1024], joined[256];
+	int i, count = 3 * 4 * 3;
+	size_t length = 0;
+	const char *c;
+	if (strchr(family, '/')) return NULL;
+	for (c = family; *c && length < sizeof(joined) - 1; ++c) {
+		if (*c != ' ') joined[length++] = *c;
 	}
+	joined[length] = 0;
+	if (strchr(family, ' ')) count *= 2;
+	members = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+	if (!members) return NULL;
+	for (i = 0; i < count; ++i) {
+		snprintf(path, sizeof(path), "%s/%s%s%s", folders[i / 12 % 3], i < 36 ? family : joined, styles[i / 3 % 4], endings[i % 3]);
+		if (!access(path, R_OK)) add_members(members, path, name);
+	}
+	font = open_nearest(members, size, weight, italic);
+	CFRelease(members);
+	return font;
 }
 
 static CTFontRef open_family(const char *family, int size, int weight, int italic) {
@@ -103,18 +151,17 @@ static CTFontRef open_family(const char *family, int size, int weight, int itali
 	CFStringRef name = CFStringCreateWithCString(NULL, family, kCFStringEncodingUTF8);
 	CTFontRef font;
 	if (!name) return NULL;
-	font = find_member(name, size, weight, italic);
+	font = find_member(name, size, weight, italic, 0);
 	/* On macOS 27, a program without a bundle finds no installed font by name until it has listed
 	 * them all. That can take a second or more, so the likely files are tried first. */
+	if (!font) font = open_files(family, name, size, weight, italic);
 	if (!font) {
-		register_files(family);
-		font = find_member(name, size, weight, italic);
-	}
-	if (!font && !listed) {
-		CFArrayRef families = CTFontManagerCopyAvailableFontFamilyNames();
-		if (families) CFRelease(families);
-		listed = 1;
-		font = find_member(name, size, weight, italic);
+		if (!listed) {
+			CFArrayRef families = CTFontManagerCopyAvailableFontFamilyNames();
+			if (families) CFRelease(families);
+			listed = 1;
+		}
+		font = find_member(name, size, weight, italic, 1);
 	}
 	/* The full name of one font, or a stand-in for a font that is not installed. */
 	if (!font) font = CTFontCreateWithName(name, size, NULL);

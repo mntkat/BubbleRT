@@ -2,7 +2,8 @@
 
     python tools/import_theme.py <the Engine/Theme folder> [<output folder>]
 
-Takes light.tres, dark.tres and their colored variants with the pictures they use. Text is in Windows' Tahoma.
+Takes light.tres, dark.tres and their colored variants with the pictures they use. Text is in Tahoma,
+or Lucida Grande on macOS.
 Paths become bubblert://UI/Theme/..., and the pictures lose their metadata (edit histories and
 color profiles, most of their size).
 """
@@ -15,19 +16,20 @@ import sys
 PREFIX = "res://Engine/Theme/"
 TARGET = "bubblert://UI/Theme/"
 COLORS = ["", "_blurple", "_cyan", "_green", "_grey", "_lightgreen", "_orange", "_pink", "_purple", "_red", "_teal", "_yellow"]
-# BubbleRT's themes use Windows' Tahoma for the interface, and one monospaced font.
+# BubbleRT's themes use the system's font for the interface (Tahoma, or Lucida Grande on macOS), and
+# one monospaced font.
 FONTS = {
     "NunitoSans-Regular.ttf": "Tahoma.tres",
     "NunitoSans-Bold.ttf": "TahomaBold.tres",
     "ConsoleSans-Bold.otf": "TahomaBold.tres",
     "FiraCode-Regular.ttf": "FragmentMono-Regular.ttf",
 }
-# System fonts, which are only named: they are not copied.
+# System fonts, which are not copied. Without font_names they are BubbleRT's default for the system
+# (Font::get_default_name).
 SYSTEM_FONTS = {"fonts/Tahoma.tres": 400, "fonts/TahomaBold.tres": 700}
 SYSTEM_FONT = """[gd_resource type="SystemFont" format=3]
 
 [resource]
-font_names = PackedStringArray("Tahoma")
 font_weight = %d
 """
 KEEP_CHUNKS = (b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND")

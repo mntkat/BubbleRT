@@ -92,7 +92,8 @@ expect(popup.size.y == 60.0, "popup size " + popup.size.toString());
 // Themes from the library.
 expect(ThemeDB.getThemeNames().contains("Dark Red") && ThemeDB.useTheme("Dark Red"), "theme names");
 expect(ThemeDB.loadNamed("Nope") == null, "missing theme");
-expect(label.getThemeFont("font").fontName == "Tahoma", "font " + label.getThemeFont("font").fontName);
+var fontName := label.getThemeFont("font").fontName;
+expect(fontName == "Tahoma" || fontName == "Lucida Grande", "font " + fontName); // Lucida Grande on macOS.
 expect(counter.find("part") is Widget, "a widget in a widget");
 
 // Errors say where.

@@ -73,6 +73,7 @@ protected:
 public:
 	Font();
 	virtual ~Font();
+	static String get_default_name(); // The system's font for user interfaces.
 	UI_FIELD(String, data, _clear())
 	UI_FIELD(String, font_name, _clear())
 	UI_FIELD(int, font_weight, _clear())

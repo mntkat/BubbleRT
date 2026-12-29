@@ -87,6 +87,14 @@ Font::~Font() {
 	_clear();
 }
 
+String Font::get_default_name() {
+#ifdef __APPLE__
+	return "Lucida Grande";
+#else
+	return "Tahoma";
+#endif
+}
+
 void Font::_clear() {
 	for (int i = sizes.first(); i != -1; i = sizes.next(i)) {
 		delete sizes.value_at(i);
@@ -108,7 +116,7 @@ Font::Size *Font::_get_size(int p_size) const {
 		s->advances[i] = -1;
 	}
 	if (Render::is_available()) {
-		Variant args[4] = { data.empty() ? (font_name.empty() ? String("Tahoma") : font_name) : data, size, font_weight,
+		Variant args[4] = { data.empty() ? (font_name.empty() ? get_default_name() : font_name) : data, size, font_weight,
 			font_italic };
 		s->handle = Ref<RefCounted>(Render::call("load_font", args, 4));
 		if (s->handle.is_valid()) {
@@ -869,7 +877,7 @@ struct TresParser {
 				p_type = "StyleBoxBarberPole";
 			}
 		}
-		bool system_font = p_type == "SystemFont"; // A Font with the first of its font_names.
+		bool system_font = p_type == "SystemFont"; // A Font with the first of its font_names, or the default one.
 		if (system_font) {
 			p_type = "Font";
 		}
@@ -877,6 +885,10 @@ struct TresParser {
 			return Ref<Resource>();
 		}
 		Ref<Resource> out = Object::cast_to<Resource>(ClassDB::instantiate(p_type));
+		if (system_font && out.is_valid()) {
+			bool valid;
+			out->set("font_name", Font::get_default_name(), &valid);
+		}
 		for (size_t i = 0; out.is_valid() && i < p_section.properties.size(); i++) {
 			bool valid;
 			const Variant &v = p_section.properties[i].second;
