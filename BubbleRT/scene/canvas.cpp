@@ -154,7 +154,8 @@ void Canvas::draw_texture(Texture2D *p_texture, const Rect2 &p_rect, const Rect2
 	Render::call("draw_texture_region", args, 11);
 }
 
-void Canvas::draw_string(Font *p_font, const Vector2 &p_position, const String &p_text, int p_size, const Color &p_color) {
+void Canvas::draw_string(Font *p_font, const Vector2 &p_position, const String &p_text, int p_size, const Color &p_color,
+		int p_turn) {
 	Color c = (p_color * state.modulate).clamp();
 	if (!drawing || !p_font || p_text.empty() || c.a <= 0 || !state.clip.has_area()) {
 		return;
@@ -164,9 +165,23 @@ void Canvas::draw_string(Font *p_font, const Vector2 &p_position, const String &
 		return;
 	}
 	Vector2 at = (p_position + state.origin).round();
-	Variant args[10] = { Variant(handle), p_text, at.x, at.y, to_rgb(c), c.a, state.clip.position.x, state.clip.position.y,
-		state.clip.size.x, state.clip.size.y };
+	Rect2 clip = state.clip;
+	if (p_turn) {
+		// The text is at the origin of a turned space, where the clip rectangle is turned back.
+		Variant offset[2] = { at.x, at.y };
+		Render::call("push_transform");
+		Render::call("translate", offset, 2);
+		Render::call("rotate", p_turn > 0 ? 90.0 : -90.0);
+		Vector2 from = clip.position - at, to = clip.get_end() - at;
+		clip = Rect2(p_turn > 0 ? Vector2(from.y, -to.x) : Vector2(-to.y, from.x), Vector2(clip.size.y, clip.size.x));
+		at = Vector2();
+	}
+	Variant args[10] = { Variant(handle), p_text, at.x, at.y, to_rgb(c), c.a, clip.position.x, clip.position.y, clip.size.x,
+		clip.size.y };
 	Render::call("draw_text", args, 10);
+	if (p_turn) {
+		Render::call("pop_transform");
+	}
 }
 
 // UTF-8

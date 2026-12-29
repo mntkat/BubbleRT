@@ -724,12 +724,14 @@ void Window::push_input(const Ref<InputEvent> &p_event) {
 			} else if (popups.empty()) {
 				gui_release_focus();
 			}
+			emit_signal("gui_mouse_pressed", Variant(ObjectDB::get_instance(id)));
 			target = ObjectDB::get_instance<Control>(id);
 			if (target) {
 				_send_mouse(target, event);
 			}
 		} else {
 			gui_release_focus();
+			emit_signal("gui_mouse_pressed", Variant());
 		}
 	} else {
 		button_mask &= ~bit;
@@ -1337,6 +1339,7 @@ void Window::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("frame_drawn"));
 	ADD_SIGNAL(MethodInfo("window_input", PropertyInfo(Variant::OBJECT, "event")));
 	ADD_SIGNAL(MethodInfo("gui_focus_changed", PropertyInfo(Variant::OBJECT, "node")));
+	ADD_SIGNAL(MethodInfo("gui_mouse_pressed", PropertyInfo(Variant::OBJECT, "node"))); // Null outside of every control.
 }
 
 // Popup

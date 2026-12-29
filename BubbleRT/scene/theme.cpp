@@ -3,6 +3,8 @@
 #include "canvas.h"
 #include "resources.h"
 
+#include <math.h>
+
 // Theme
 
 static const char *const data_type_names[Theme::DATA_TYPE_MAX] = { "colors", "constants", "fonts", "font_sizes", "icons",
@@ -412,6 +414,21 @@ Ref<Theme> ThemeDB::get_fallback_theme(bool p_light) {
 	t->set_stylebox("panel", "TabContainer", flat(panel, 4, 6, 6));
 	t->set_stylebox("panel", "ScrollContainer", empty_box(0, 0));
 
+	// See-through, to go with the background of any theme.
+	static const char *const docks[] = { "DockContainer", "ToolWindow" };
+	for (int i = 0; i < 2; i++) {
+		StringName type(docks[i]);
+		t->set_stylebox("button_normal", type, empty_box(9, 3));
+		t->set_stylebox("button_hover", type, flat(Color(ink.r, ink.g, ink.b, 0.1f), 0, 9, 3));
+		t->set_stylebox("button_pressed", type, flat(Color(ink.r, ink.g, ink.b, 0.2f), 0, 9, 3));
+		t->set_color("font_color", type, ink);
+		t->set_color("line_color", type, line);
+	}
+	t->set_stylebox("stripe", "DockContainer", flat(Color(ink.r, ink.g, ink.b, 0.04f), 0, 0, 0));
+	t->set_constant("separation", "DockContainer", 5);
+	t->set_stylebox("title", "ToolWindow", flat(Color(ink.r, ink.g, ink.b, 0.08f), 0, 6, 3));
+	t->set_stylebox("panel", "ToolWindow", empty_box(0, 0));
+
 	t->set_constant("separation", "BoxContainer", 4);
 	t->set_constant("separation", "SplitContainer", 10);
 	t->set_constant("h_separation", "GridContainer", 4);
@@ -478,6 +495,28 @@ Ref<Texture2D> ThemeDB::get_builtin_icon(const String &p_name, bool p_light, con
 		static const float a[] = { 3, 3, 9, 9 }, b[] = { 9, 3, 3, 9 };
 		stroke(img, a, 2, 1.6f, white);
 		stroke(img, b, 2, 1.6f, white);
+	} else if (p_name == "tool_options") { // A gear.
+		img.create(14, 14);
+		float ring[26];
+		for (int i = 0; i <= 12; i++) {
+			float a = (float)i * 3.14159265f / 6, x = cosf(a), y = sinf(a);
+			ring[i * 2] = 7 + x * 3.2f;
+			ring[i * 2 + 1] = 7 + y * 3.2f;
+			if (i < 12 && i % 3 == 0) {
+				const float tooth[] = { 7 + x * 3.5f, 7 + y * 3.5f, 7 + x * 6, 7 + y * 6 };
+				stroke(img, tooth, 2, 2, ink);
+			}
+		}
+		for (int i = 0; i < 4; i++) {
+			float x = i % 2 ? 0.707f : -0.707f, y = i / 2 ? 0.707f : -0.707f;
+			const float tooth[] = { 7 + x * 3.5f, 7 + y * 3.5f, 7 + x * 6, 7 + y * 6 };
+			stroke(img, tooth, 2, 2, ink);
+		}
+		stroke(img, ring, 13, 1.8f, ink);
+	} else if (p_name == "tool_hide") {
+		img.create(14, 14);
+		static const float bar[] = { 3, 7, 11, 7 };
+		stroke(img, bar, 2, 1.8f, ink);
 	} else if (p_name == "h_grabber" || p_name == "v_grabber") {
 		bool vertical = p_name[0] == 'h'; // Between columns: dots in a column.
 		img.create(vertical ? 4 : 24, vertical ? 24 : 4);

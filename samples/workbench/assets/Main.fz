@@ -1,0 +1,126 @@
+// Tool windows docked around an editor, laid out in Workbench.bxml. Drag their buttons and titles
+// to other sides, or out of the window; the layout is there again the next time.
+//
+// Run with `-- --theme "Dark Red"` for one theme, `-- --backend gl11` for one backend and
+// `-- --demo` to quit by itself.
+#import "bubblert://UI.fz"
+
+using BubbleRT;
+using BubbleRT.Core;
+using BubbleRT.UI;
+
+const LAYOUT := "user://layout.json";
+
+class Workbench extends Widget {
+	private var dock : DockContainer;
+	private var editors : TabContainer;
+	private var log : ItemList;
+
+	func init() : Void {
+		load("app://Workbench.bxml");
+		dock = find("dock");
+		editors = find("editors");
+		log = find("log");
+
+		var theme : OptionButton = find("theme");
+		foreach (var name : String in ThemeDB.getThemeNames()) theme.addItem(name);
+		theme.onItemSelected((index : Int) => { ThemeDB.useTheme(theme.getItemText(index)); });
+
+		var files : ItemList = find("files");
+		foreach (var name : String in ["Main.fz", "Player.fz", "Level.fz", "Menu.bxml"]) files.addItem(name);
+		files.onItemActivated((index : Int) => { open(files.getItemText(index)); });
+		fill("outline", ["class Player", "  position", "  jump()", "  update()"]);
+		fill("output", ["Building player.fzproj", "Built bin/player.fzx (5 files)"]);
+		fill("todos", ["Main.fz: load the last level", "Player.fz: double jump"]);
+		open("Main.fz");
+
+		foreach (var channel : String in ["red", "green", "blue"]) {
+			var slider : HSlider = find(channel);
+			slider.onValueChanged((value : Float) => { mix(); });
+		}
+
+		var windows : MenuButton = find("windowMenu");
+		var menu := windows.getPopup();
+		var tools := dock.getToolWindows();
+		foreach (var item : Any in tools) {
+			var tool : ToolWindow = item;
+			menu.addItem(tool.title);
+		}
+		menu.addSeparator();
+		menu.addItem("Hide or Restore All", 100);
+		menu.addItem("Default Layout", 101);
+		var standard := dock.saveLayout();
+		menu.onIdPressed((id : Int) => {
+			if (id == 100) {
+				dock.toggleToolWindows();
+			} else if (id == 101) {
+				dock.loadLayout(standard);
+			} else {
+				var tool : ToolWindow = tools[id];
+				tool.activate();
+			}
+		});
+	}
+
+	// Puts the tool windows where they were the last time, and remembers where they go.
+	func keepLayout() : Void {
+		if (App.io.fileExists(LAYOUT)) {
+			var saved : Any = Json.parse(App.io.loadText(LAYOUT));
+			if (saved != null) dock.loadLayout(saved);
+		}
+		dock.onLayoutChanged(() => { App.io.saveText(LAYOUT, Json.stringify(dock.saveLayout())); });
+	}
+
+	func open(name : String) : Void {
+		for (var i := 0; i < editors.getTabCount(); i++) {
+			if (editors.getTabTitle(i) == name) {
+				editors.currentTab = i;
+				return;
+			}
+		}
+		var text := new TextEdit();
+		text.text = "// " + name + "\n";
+		editors.addChild(text);
+		editors.setTabTitle(editors.getTabCount() - 1, name);
+		editors.currentTab = editors.getTabCount() - 1;
+		log.addItem("Opened " + name);
+	}
+
+	private func fill(name : String, items : Array<String>) : Void {
+		var list : ItemList = find(name);
+		foreach (var item : String in items) list.addItem(item);
+	}
+
+	private func mix() : Void {
+		var red : HSlider = find("red");
+		var green : HSlider = find("green");
+		var blue : HSlider = find("blue");
+		var mixed : ColorRect = find("mixed");
+		mixed.color = new Color(red.value / 255, green.value / 255, blue.value / 255, 1.0);
+	}
+}
+
+func option(name : String, fallback : String) : String {
+	var at := App.args.indexOf(name);
+	return at >= 0 && at + 1 < App.args.length ? App.args[at + 1] : fallback;
+}
+
+var demo := App.args.contains("--demo");
+ThemeDB.useTheme(option("--theme", "System"));
+var tree := new SceneTree();
+tree.root.title = "BubbleRT Workbench";
+tree.root.size = new Vector2i(960, 600);
+tree.root.renderingBackend = option("--backend", "");
+tree.root.hidden = demo;
+var workbench := new Workbench();
+tree.root.addChild(workbench);
+if (demo) {
+	var colors : ToolWindow = workbench.find("colors");
+	colors.show();
+	for (var i := 0; i < 5; i++) tree.process(0.016);
+	if (!colors.isFloating()) throw "The colors do not float";
+	print("workbench: " + workbench.find("dock").getToolWindows().length + " tool windows");
+} else {
+	workbench.keepLayout();
+	tree.run();
+}

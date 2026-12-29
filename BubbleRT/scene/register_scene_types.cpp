@@ -2,6 +2,7 @@
 
 #include "containers.h"
 #include "control.h"
+#include "dock.h"
 #include "input_event.h"
 #include "ranges.h"
 #include "resources.h"
@@ -78,6 +79,8 @@ void register_scene_types() {
 	ClassDB::register_class<MenuButton>();
 	ClassDB::register_class<OptionButton>();
 	ClassDB::register_class<ItemList>();
+	ClassDB::register_class<ToolWindow>();
+	ClassDB::register_class<DockContainer>();
 	ClassDB::register_class<Widget>();
 }
 

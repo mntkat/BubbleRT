@@ -499,6 +499,14 @@
 				>
 			</File>
 			<File
+				RelativePath=".\scene\dock.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\dock.h"
+				>
+			</File>
+			<File
 				RelativePath=".\scene\image.cpp"
 				>
 			</File>

@@ -234,7 +234,7 @@ class Generator:
 
 
 def main():
-    exe = os.path.join(ROOT, "build", "bubblert_tests.exe")
+    exe = os.path.join(ROOT, "build", "bubblert_tests" + (".exe" if os.name == "nt" else ""))
     api = json.loads(subprocess.run([exe, "--dump-api"], capture_output=True, check=True).stdout.decode("utf-8"))
     with open(os.path.join(ROOT, "BubbleRT", "core", "variant.h"), encoding="utf-8") as f:
         source = re.search(r"enum Type \{(.*?)\}", f.read(), re.S).group(1)

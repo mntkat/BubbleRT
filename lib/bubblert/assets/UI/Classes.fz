@@ -832,6 +832,8 @@ class Window extends Node {
 	func onWindowInput(target : Any) : Void { connect("window_input", (value : Any) => target(UI.wrap(value))); }
 	// gui_focus_changed(node : object)
 	func onGuiFocusChanged(target : Any) : Void { connect("gui_focus_changed", (value : Any) => target(UI.wrap(value))); }
+	// gui_mouse_pressed(node : object)
+	func onGuiMousePressed(target : Any) : Void { connect("gui_mouse_pressed", (value : Any) => target(UI.wrap(value))); }
 }
 
 class Popup extends Container {
@@ -1076,6 +1078,68 @@ class ItemList extends Control {
 	func onEmptyClicked(target : Any) : Void { connect("empty_clicked", target); }
 }
 
+class ToolWindow extends Container {
+	constructor(?source : Any) { super(source == null ? "ToolWindow" : source); }
+	static get VIEW_DOCK_PINNED() : Int { return 0; }
+	static get VIEW_DOCK_UNPINNED() : Int { return 1; }
+	static get VIEW_UNDOCK() : Int { return 2; }
+	static get VIEW_FLOAT() : Int { return 3; }
+	static get VIEW_WINDOW() : Int { return 4; }
+	get title() : String { return get("title"); }
+	set title(value : String) { set("title", value); }
+	get icon() : Texture2D { return UI.wrap(get("icon")); }
+	set icon(value : Texture2D) { set("icon", value); }
+	// 0 Left, 1 Top, 2 Right, 3 Bottom.
+	get dockSide() : Int { return get("dock_side"); }
+	set dockSide(value : Int) { set("dock_side", value); }
+	get split() : Bool { return get("split"); }
+	set split(value : Bool) { set("split", value); }
+	// 0 DockPinned, 1 DockUnpinned, 2 Undock, 3 Float, 4 Window.
+	get viewMode() : Int { return get("view_mode"); }
+	set viewMode(value : Int) { set("view_mode", value); }
+	get shortcut() : Int { return get("shortcut"); }
+	set shortcut(value : Int) { set("shortcut", value); }
+	get available() : Bool { return get("available"); }
+	set available(value : Bool) { set("available", value); }
+	get floatSize() : Vector2i { return get("float_size"); }
+	set floatSize(value : Vector2i) { set("float_size", value); }
+	get floatPosition() : Vector2i { return get("float_position"); }
+	set floatPosition(value : Vector2i) { set("float_position", value); }
+	func isFloating() : Bool { return call("is_floating"); }
+	func isActive() : Bool { return call("is_active"); }
+	func activate() : Void { call("activate"); }
+}
+
+class DockContainer extends Container {
+	constructor(?source : Any) { super(source == null ? "DockContainer" : source); }
+	get leftSize() : Int { return get("left_size"); }
+	set leftSize(value : Int) { set("left_size", value); }
+	get leftSplit() : Float { return get("left_split"); }
+	set leftSplit(value : Float) { set("left_split", value); }
+	get topSize() : Int { return get("top_size"); }
+	set topSize(value : Int) { set("top_size", value); }
+	get topSplit() : Float { return get("top_split"); }
+	set topSplit(value : Float) { set("top_split", value); }
+	get rightSize() : Int { return get("right_size"); }
+	set rightSize(value : Int) { set("right_size", value); }
+	get rightSplit() : Float { return get("right_split"); }
+	set rightSplit(value : Float) { set("right_split", value); }
+	get bottomSize() : Int { return get("bottom_size"); }
+	set bottomSize(value : Int) { set("bottom_size", value); }
+	get bottomSplit() : Float { return get("bottom_split"); }
+	set bottomSplit(value : Float) { set("bottom_split", value); }
+	get stripesVisible() : Bool { return get("stripes_visible"); }
+	set stripesVisible(value : Bool) { set("stripes_visible", value); }
+	func getToolWindows() : Array<Any> { return UI.wrap(call("get_tool_windows")); }
+	func getOpenToolWindow(side : Int, split : Bool = false) : ToolWindow { return UI.wrap(call("get_open_tool_window", [side, split])); }
+	func moveToolWindow(tool : ToolWindow, side : Int, split : Bool = false, index : Int = -1) : Void { call("move_tool_window", [tool, side, split, index]); }
+	func toggleToolWindows() : Void { call("toggle_tool_windows"); }
+	func saveLayout() : Dictionary<Any, Any> { return call("save_layout"); }
+	func loadLayout(layout : Dictionary<Any, Any>) : Void { call("load_layout", [layout]); }
+	// layout_changed()
+	func onLayoutChanged(target : Any) : Void { connect("layout_changed", target); }
+}
+
 // Engine objects as the classes above.
 class UI {
 	private static var makers : Dictionary<String, Any>;
@@ -1177,6 +1241,8 @@ class UI {
 		m["MenuButton"] = (n : Any) => new MenuButton(n);
 		m["OptionButton"] = (n : Any) => new OptionButton(n);
 		m["ItemList"] = (n : Any) => new ItemList(n);
+		m["ToolWindow"] = (n : Any) => new ToolWindow(n);
+		m["DockContainer"] = (n : Any) => new DockContainer(n);
 		m["Widget"] = (n : Any) => new Widget(n);
 		return m;
 	}

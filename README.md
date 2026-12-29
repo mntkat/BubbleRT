@@ -805,7 +805,7 @@ draws them inside the window instead, for screenshots, for example.
 
 | | |
 |---|---|
-| Containers | `HBoxContainer`, `VBoxContainer`, `GridContainer`, `MarginContainer`, `CenterContainer`, `PanelContainer`, `HFlowContainer`, `VFlowContainer`, `HSplitContainer`, `VSplitContainer`, `ScrollContainer`, `TabContainer` |
+| Containers | `HBoxContainer`, `VBoxContainer`, `GridContainer`, `MarginContainer`, `CenterContainer`, `PanelContainer`, `HFlowContainer`, `VFlowContainer`, `HSplitContainer`, `VSplitContainer`, `ScrollContainer`, `TabContainer`, `DockContainer` (see [Tool windows](#tool-windows)) |
 | Buttons | `Button`, `CheckBox` (a radio button in a `ButtonGroup`), `CheckButton`, `OptionButton`, `MenuButton` |
 | Text | `Label`, `LineEdit`, `TextEdit` |
 | Numbers | `HSlider`, `VSlider`, `SpinBox`, `ProgressBar`, `HScrollBar`, `VScrollBar` |
@@ -820,6 +820,36 @@ and `connect`. For a control of your own, connect to a `Control`'s `draw` signal
 
 `lib/bubblert/assets/UI/Classes.fz` is generated from the engine's classes: after changing what
 one binds, build, run `python tools\gen_ui_library.py` and build again.
+
+### Tool windows
+
+A `DockContainer` has `ToolWindow`s around a center, as classic IntelliJ does. Every edge with tool windows has
+a stripe of buttons that show and hide them. Whatever else is in the container is the center.
+
+```xml
+<DockContainer name="dock" fullRect="true" leftSize="220" bottomSize="160">
+	<TabContainer name="editors"/>
+	<ToolWindow name="project" title="Project" shortcut="1"><ItemList/></ToolWindow>
+	<ToolWindow name="structure" title="Structure" split="true"><ItemList/></ToolWindow>
+	<ToolWindow name="run" title="Run" dockSide="bottom" visible="false"><TextEdit/></ToolWindow>
+</DockContainer>
+```
+
+- A tool window is open while it is `visible`. `activate()` also gives it the focus.
+- `dockSide` is `left`, `top`, `right` or `bottom`. Each side has two places, the second for those with `split` on,
+  and a place shows one tool window at a time: opening one hides the other.
+- `viewMode` is `dockPinned`, `dockUnpinned` (hides when something else is used), `undock` (the same, and lies over the
+  center), `float` (a window above the main one) or `window` (one like any other). In a web page, the last two are `undock`.
+- Buttons and titles can be dragged to another side or place, or out of the window to float. The title of a
+  floating one can be dragged back. The bars between resize, and a right click or the gear has the rest.
+- `shortcut` is a digit: Alt+1, or Command+1 on macOS, opens the tool window, focuses it, or hides it if it has the focus. Escape goes back to
+  the center, Shift+Escape also hides the tool window, and Ctrl+Shift+F12 hides or restores all docked ones (`toggleToolWindows()`).
+- `available` off takes away the button too, for one that has no use at the moment.
+- `saveLayout()` gives a `Dictionary` that can be written as JSON, and `loadLayout(layout)` takes it. Tool windows
+  are known by their `name`, so give them one. `layout_changed` says when to save.
+
+A floating tool window is moved into a `Window` in the `DockContainer`, so its parent changes; `find` still finds it.
+The [workbench](samples/workbench/assets/Main.fz) sample has all of this.
 
 ### BXML
 
@@ -998,7 +1028,7 @@ is a small game with a scene file, a prefab, a HUD and sound:
 `tests/lua/*.lua` against the bindings, then builds and runs the sample projects in
 `tests/projects`: a Lua app, which uses `__ioManager` with a library (`hello_lib.fzl`) and
 `user://`, a fizzle app on the core library, one on the UI library, and one on the scene library. `tests/lua/test_ui.lua` checks
-layout, input, editing, menus and BXML in a window that is never opened.
+layout, input, editing, menus and BXML in a window that is never opened, and `tests/lua/test_dock.lua` does the same for tool windows.
 
 The native extension tests load the sample extension as an installed one
 (`build\test_extensions`). They use its classes from C++ (`ClassDB`) and from Lua

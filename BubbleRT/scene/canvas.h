@@ -59,8 +59,9 @@ public:
 	// A convex polygon.
 	static void fill_polygon(const std::vector<Vector2> &p_points, const Color &p_color);
 	static void draw_texture(Texture2D *p_texture, const Rect2 &p_rect, const Rect2 &p_region, const Color &p_color);
-	// One line, with p_position at the start of its baseline.
-	static void draw_string(Font *p_font, const Vector2 &p_position, const String &p_text, int p_size, const Color &p_color);
+	// One line, with p_position at the start of its baseline. p_turn is 1 to write downwards and -1 upwards.
+	static void draw_string(Font *p_font, const Vector2 &p_position, const String &p_text, int p_size, const Color &p_color,
+			int p_turn = 0);
 };
 
 // UTF-8. Bytes that are not UTF-8 give U+FFFD.
