@@ -215,6 +215,17 @@ local function check_backend(name)
 	local font = assert(r("load_font", "Tahoma", 16), r("get_error"))
 	assert(r("font_ascent", font) > 8 and r("font_descent", font) > 0)
 	assert(r("text_width", font, "ii") * 2 < r("text_width", font, "MMM") and r("text_width", font, "") == 0)
+	-- Bold is bolder, also in a family whose file is not named after it (HelveticaNeue.ttc on macOS).
+	for _, family in ipairs({"Tahoma", "Helvetica Neue"}) do
+		local regular = assert(r("load_font", family, 32, 400), r("get_error"))
+		local bold = assert(r("load_font", family, 32, 700), r("get_error"))
+		assert(r("text_width", bold, "nnnnnnnn") > r("text_width", regular, "nnnnnnnn"), family)
+	end
+	-- Characters that neither font has, which come from other fonts: hiragana, a check mark, an emoji.
+	for _, family in ipairs({"Tahoma", "Arial"}) do
+		local other = assert(r("load_font", family, 16), r("get_error"))
+		assert(r("text_width", other, "\227\129\147\226\156\147\240\159\152\128") > 16)
+	end
 	assert(r("clear", 0) and r("draw_text", font, "H", 2, 20, 0x00ff00), r("get_error"))
 	local lit, red = 0, 0
 	for i, g in r("read_pixels", 0, 0, 20, 24):gmatch("(.)(.).") do
