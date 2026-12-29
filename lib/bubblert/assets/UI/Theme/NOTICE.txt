@@ -2,4 +2,5 @@ The themes and pictures in this folder come from Sunaba's Engine/Theme folder (M
 copied by tools/import_theme.py. Sunaba's folder does not name the authors of the pictures.
 
 fonts/FragmentMono-Regular.ttf is Fragment Mono, under the SIL Open Font License 1.1
-(https://openfontlicense.org). Tahoma is Windows' own font; it is only named, not included.
+(https://openfontlicense.org). Tahoma and Lucida Grande are the systems' own fonts;
+they are only named, not included.

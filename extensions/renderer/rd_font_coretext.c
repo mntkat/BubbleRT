@@ -79,17 +79,25 @@ static CTFontRef find_member(CFStringRef family, int size, int weight, int itali
 	return font;
 }
 
-/* Has this process use a family's own files, which are named after it as a rule. */
+/* Has this process use a family's own files, which are named after it as a rule: with its spaces, or
+ * without them, like LucidaGrande.ttc. */
 static void register_files(const char *family) {
 	static const char *const folders[] = {"/System/Library/Fonts/Supplemental", "/System/Library/Fonts", "/Library/Fonts"};
 	static const char *const styles[] = {"", " Bold", " Italic", " Bold Italic"};
 	static const char *const endings[] = {".ttf", ".ttc", ".otf"};
-	char path[1024];
-	int i;
+	char path[1024], joined[256];
+	int i, count = 3 * 4 * 3;
+	size_t length = 0;
+	const char *c;
 	if (strchr(family, '/')) return;
-	for (i = 0; i < 3 * 4 * 3; ++i) {
+	for (c = family; *c && length < sizeof(joined) - 1; ++c) {
+		if (*c != ' ') joined[length++] = *c;
+	}
+	joined[length] = 0;
+	if (strchr(family, ' ')) count *= 2;
+	for (i = 0; i < count; ++i) {
 		CFURLRef url;
-		snprintf(path, sizeof(path), "%s/%s%s%s", folders[i / 12], family, styles[i / 3 % 4], endings[i % 3]);
+		snprintf(path, sizeof(path), "%s/%s%s%s", folders[i / 12 % 3], i < 36 ? family : joined, styles[i / 3 % 4], endings[i % 3]);
 		if (access(path, R_OK)) continue;
 		url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
 		if (!url) continue;
