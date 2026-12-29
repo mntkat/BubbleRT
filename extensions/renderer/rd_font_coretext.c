@@ -113,7 +113,8 @@ static void add_members(CFMutableArrayRef members, const char *path, CFStringRef
 	if (url) CFRelease(url);
 }
 
-/* A member of a family from its own files, which are named after it as a rule, or NULL.
+/* A member of a family from its own files, or NULL. They are named after it as a rule: with its spaces,
+ * or without them, like LucidaGrande.ttc.
  *
  * The files are opened and not registered with CTFontManagerRegisterFontsForURL: on macOS 27, once a
  * program without a bundle has looked for a font, registering one leaves Core Text without its list
@@ -124,13 +125,20 @@ static CTFontRef open_files(const char *family, CFStringRef name, int size, int 
 	static const char *const endings[] = {".ttf", ".ttc", ".otf"};
 	CFMutableArrayRef members;
 	CTFontRef font;
-	char path[1024];
-	int i;
+	char path[1024], joined[256];
+	int i, count = 3 * 4 * 3;
+	size_t length = 0;
+	const char *c;
 	if (strchr(family, '/')) return NULL;
+	for (c = family; *c && length < sizeof(joined) - 1; ++c) {
+		if (*c != ' ') joined[length++] = *c;
+	}
+	joined[length] = 0;
+	if (strchr(family, ' ')) count *= 2;
 	members = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
 	if (!members) return NULL;
-	for (i = 0; i < 3 * 4 * 3; ++i) {
-		snprintf(path, sizeof(path), "%s/%s%s%s", folders[i / 12], family, styles[i / 3 % 4], endings[i % 3]);
+	for (i = 0; i < count; ++i) {
+		snprintf(path, sizeof(path), "%s/%s%s%s", folders[i / 12 % 3], i < 36 ? family : joined, styles[i / 3 % 4], endings[i % 3]);
 		if (!access(path, R_OK)) add_members(members, path, name);
 	}
 	font = open_nearest(members, size, weight, italic);

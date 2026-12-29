@@ -215,8 +215,8 @@ local function check_backend(name)
 	local font = assert(r("load_font", "Tahoma", 16), r("get_error"))
 	assert(r("font_ascent", font) > 8 and r("font_descent", font) > 0)
 	assert(r("text_width", font, "ii") * 2 < r("text_width", font, "MMM") and r("text_width", font, "") == 0)
-	-- Bold is bolder, also in a family whose file is not named after it (HelveticaNeue.ttc on macOS).
-	for _, family in ipairs({"Tahoma", "Helvetica Neue"}) do
+	-- Bold is bolder, also in a family whose file is not named after it (Hiragino Sans on macOS).
+	for _, family in ipairs({"Tahoma", "Lucida Grande", "Helvetica Neue", "Hiragino Sans"}) do
 		local regular = assert(r("load_font", family, 32, 400), r("get_error"))
 		local bold = assert(r("load_font", family, 32, 700), r("get_error"))
 		assert(r("text_width", bold, "nnnnnnnn") > r("text_width", regular, "nnnnnnnn"), family)

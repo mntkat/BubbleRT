@@ -851,7 +851,7 @@ the controls above should load.
 ### Themes
 
 The default themes are Sunaba's, light and dark, each with eleven other accent colors, with text in
-Tahoma, which Windows and macOS both have. `ThemeDB.useTheme("System")` follows the system's setting and is the default;
+Tahoma, or Lucida Grande on macOS. `ThemeDB.useTheme("System")` follows the system's setting and is the default;
 `ThemeDB.getThemeNames()` lists the others. `ThemeDB.loadNamed` and `control.theme` give part of a
 window its own theme, and `addThemeColorOverride` and its siblings change one control. `.tres` theme
 files from Godot load too, as far as their resources are ones BubbleRT has.
