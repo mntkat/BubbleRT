@@ -125,9 +125,18 @@ static CTFontRef open_family(const char *family, int size, int weight, int itali
 
 static CTFontRef open_data(const unsigned char *data, int length, int size, int weight, int italic) {
 	CFDataRef bytes = CFDataCreate(NULL, data, length);
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 1090
+	/* CTFontManagerCreateFontDescriptorFromData is not in 10.6. */
+	CGDataProviderRef provider = bytes ? CGDataProviderCreateWithCFData(bytes) : NULL;
+	CGFontRef file = provider ? CGFontCreateWithDataProvider(provider) : NULL;
+	CTFontRef font = file ? CTFontCreateWithGraphicsFont(file, size, NULL, NULL) : NULL;
+	if (file) CGFontRelease(file);
+	if (provider) CGDataProviderRelease(provider);
+#else
 	CTFontDescriptorRef descriptor = bytes ? CTFontManagerCreateFontDescriptorFromData(bytes) : NULL;
 	CTFontRef font = descriptor ? CTFontCreateWithFontDescriptor(descriptor, size, NULL) : NULL;
 	if (descriptor) CFRelease(descriptor);
+#endif
 	if (bytes) CFRelease(bytes);
 	if (font && italic && !(CTFontGetSymbolicTraits(font) & kCTFontTraitItalic)) font = slant(font);
 	/* A file has the weight it has, unless it is variable. */

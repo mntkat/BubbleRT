@@ -25,6 +25,12 @@ typedef HWND RdWindow;
 typedef void *RdWindow; /* an NSWindow, or what stands for the canvas of a web page */
 #endif
 
+#ifdef __APPLE__
+#include <AvailabilityMacros.h>
+/* Not in builds for Mac OS X before 10.9 (see extensions/macos/old). */
+#define RD_HAS_METAL (MAC_OS_X_VERSION_MIN_REQUIRED >= 1090)
+#endif
+
 typedef unsigned int RdColor;
 
 typedef struct {
@@ -96,7 +102,7 @@ typedef struct RdBackend {
 } RdBackend;
 
 extern const RdBackend rd_d3d9_backend; /* Windows only */
-extern const RdBackend rd_metal_backend; /* macOS only */
+extern const RdBackend rd_metal_backend; /* macOS only, if RD_HAS_METAL */
 extern const RdBackend rd_gl11_backend; /* these two not in a web page */
 extern const RdBackend rd_gl20_backend;
 extern const RdBackend rd_gles2_backend;

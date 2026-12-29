@@ -9,6 +9,7 @@
 #define COCOA_APP_H
 
 #import <Cocoa/Cocoa.h>
+#import "cocoa_version.h"
 
 /* Posted when the user quits (Command-Q, the Dock, logging out). The windows ask the script. */
 static NSString *const CocoaAppQuit = @"BubbleRTQuit";
@@ -41,7 +42,8 @@ static void cocoa_app_start(void) {
 	[NSApplication sharedApplication];
 	delegate = [[COCOA_APP_DELEGATE alloc] init];
 	NSApp.delegate = delegate;
-	NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
+	/* On 10.6 it has none already, and one that is set now keeps the menu bar from it later. */
+	if (!cocoa_is_10_6()) NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
 	/* A held key repeats, as games need, instead of offering accents. */
 	[[NSUserDefaults standardUserDefaults] registerDefaults:@{@"ApplePressAndHoldEnabled" : @NO}];
 	NSWindow.allowsAutomaticWindowTabbing = NO;
@@ -61,13 +63,15 @@ static void cocoa_app_start(void) {
 	[menu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
 	NSApp.mainMenu = bar;
 	NSApp.windowsMenu = menu;
-	[NSApp finishLaunching];
+	if (!cocoa_is_10_6()) [NSApp finishLaunching];
 }
 
 /* Before the first window shows: the program is an app with a Dock icon from now on. */
 static void cocoa_app_activate(void) {
 	if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular) {
 		NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+		/* 10.6 gives the menu bar only to an app that was a regular one when it finished launching. */
+		if (cocoa_is_10_6()) [NSApp finishLaunching];
 	}
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"

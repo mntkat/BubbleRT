@@ -331,6 +331,7 @@ static SDL_Surface *set_video_mode(SDL_VideoDevice *device, SDL_Surface *current
 			window.colorSpace = NSColorSpace.sRGBColorSpace;
 			if (!embed_active()) window.delegate = delegate;
 			view = [[SdlView alloc] initWithFrame:rect];
+			if (cocoa_is_10_6()) view.layer = [CALayer layer];
 			view.wantsLayer = YES;
 			view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
 			view.layer.magnificationFilter = kCAFilterNearest;

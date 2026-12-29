@@ -16,7 +16,8 @@ compile_all "$OBJ/sdl" "$CC" "${CFLAGS[@]}" "${SDL_FLAGS[@]}" -w -- \
 SDL_OBJECTS=("${COMPILED[@]}")
 compile_all "$OBJ/sdl_macos" "$CC" "${OBJCFLAGS[@]}" "${SDL_FLAGS[@]}" -- "$SDL_EXT"/sdl_cocoa.m "$SDL_EXT"/sdl_coreaudio.c
 "$CC" "${ARCH_FLAGS[@]}" -dynamiclib -install_name @loader_path/libSDL.dylib -o "$SDL_OUT/bin/libSDL.dylib" \
-	"${SDL_OBJECTS[@]}" "${COMPILED[@]}" -framework Cocoa -framework QuartzCore -framework AudioToolbox
+	"${SDL_OBJECTS[@]}" "${COMPILED[@]}" ${COMPAT_OBJC[@]+"${COMPAT_OBJC[@]}"} \
+	-framework Cocoa -framework QuartzCore -framework AudioToolbox
 
 compile_all "$OBJ/sdl12" "$CC" "${CFLAGS[@]}" "${SDL_FLAGS[@]}" -- "$SDL_EXT/sdl12.c"
 "$CC" "${ARCH_FLAGS[@]}" -dynamiclib -install_name @rpath/libbubblert_sdl12.dylib \

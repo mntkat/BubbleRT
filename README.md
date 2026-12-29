@@ -2,7 +2,8 @@
 
 A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows, on modern macOS and in web browsers.
 On Windows it is built with Visual C++ 2008 (C++03) and only needs KERNEL32.dll (subsystem 5.00, so
-Windows 2000 and later). On macOS it runs natively, from macOS 11. In a browser it is
+Windows 2000 and later). On macOS it runs natively, from macOS 11, and there is a build for
+[Mac OS X 10.6 Snow Leopard](#mac-os-x-106-snow-leopard). In a browser it is
 WebAssembly (see [In a web page](#in-a-web-page)). It uses Lua 5.1. Optional native
 extensions provide SDL 1.2 video, input and audio, a 2D/3D renderer over Direct3D 9 (Windows),
 Metal (macOS), OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1, and 3D physics by Box3D.
@@ -62,6 +63,25 @@ ARCHS="arm64 x86_64" ./build.sh
 ```
 
 `MACOSX_DEPLOYMENT_TARGET` is the oldest macOS to run on, 11.0 by default.
+
+### Mac OS X 10.6 Snow Leopard
+
+```bash
+MACOSX_DEPLOYMENT_TARGET=10.6 ARCHS=x86_64 ./build.sh test
+```
+
+This is made on a modern Mac, with today's Xcode (tested with 27.3), as the compilers of that time do not know the
+Objective-C that the extensions are written in. It goes to `build/macos-10.6`, and runs on Macs with a 64-bit
+Intel processor (Core 2 or later), from 10.6.0; tests on an Apple silicon Mac need Rosetta. What 10.6 lacks is in
+`extensions/macos/old`, and is linked in: the ARC runtime, some functions of C, Core Text and AppKit, and
+libc++ over the system's libstdc++. After a change, `check_symbols.sh` there compares a build with copies of
+an old Mac's libraries.
+
+To test on the old Mac, copy `build/macos-10.6`, `tests`, `lib` and `README.md` there, in the same places, and run
+`tests/run_macos.sh build/macos-10.6`.
+
+Two things are left out: Metal, so the Renderer uses `gl20`, or `gl11` with graphics that have no OpenGL 2.0,
+such as Intel's GMA 950; and the browser plugin, whose sandbox needs a later macOS.
 
 ### WebAssembly
 
@@ -459,7 +479,7 @@ web page's canvas, through one of these backends:
 | Backend | API | Notes |
 | --- | --- | --- |
 | `d3d9` | Direct3D 9, fixed function | Windows only. `d3d9.dll` is loaded when a window opens, so the extension still loads without DirectX 9. |
-| `metal` | Metal | macOS only. |
+| `metal` | Metal | macOS only, and not in a build for Mac OS X 10.6. |
 | `gl20` | OpenGL 2.0, GLSL 1.10 | Uses vertex buffer objects. |
 | `gles2` | OpenGL ES 2.0, GLSL ES 1.00 | Uses ANGLE (`libEGL.dll` and `libGLESv2.dll` next to the extension's DLL or on the DLL search path), or else, on Windows, the driver's WGL ES2 profile. On macOS, ANGLE is `libEGL.dylib` and `libGLESv2.dylib`. In a web page it is WebGL, and the only backend. Shares its renderer with `gl20`. |
 | `gl11` | OpenGL 1.1, fixed function | Every Windows has it, at worst as Microsoft's software renderer. macOS still has OpenGL 2.1, which Apple deprecated. |

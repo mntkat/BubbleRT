@@ -698,6 +698,8 @@ void rd_sys_show(Win *w) {
 	if (embed_active()) return;
 	@autoreleasepool {
 		NSWindow *window = ns(w);
+		/* What was presented before is not kept. Later versions ask for it again by themselves. */
+		if (cocoa_is_10_6() && !window.visible) rd_push_event(w, EV_EXPOSE);
 		/* A child window stays above its parent. Adding one that is hidden would show it. */
 		if (w->owner && ns(w->owner).visible && !window.parentWindow) [ns(w->owner) addChildWindow:window ordered:NSWindowAbove];
 		if (w->flags & FLAG_POPUP) {

@@ -9,7 +9,8 @@
 #
 # Environment:
 #   ARCHS                      architectures, e.g. "arm64 x86_64" for a universal build (this Mac's by default)
-#   MACOSX_DEPLOYMENT_TARGET   the oldest macOS to run on (11.0 by default)
+#   MACOSX_DEPLOYMENT_TARGET   the oldest macOS to run on (11.0 by default). 10.6 makes a build for Mac OS X
+#                              Snow Leopard, on 64-bit Intel Macs, in build/macos-10.6
 #   NPAPI_SDK                  the NPAPI SDK, for the browser plugin (see plugins/npapi/build.sh)
 
 set -euo pipefail
@@ -18,6 +19,15 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 SRC="$ROOT/BubbleRT"
 OUT="$ROOT/build"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
+# 10.6, 10.7 and 10.8 lack much that the code uses (see extensions/macos/old/compat.sh).
+OLD_MACOS=0
+case "$MACOSX_DEPLOYMENT_TARGET" in
+	10.[678] | 10.[678].*)
+		OLD_MACOS=1
+		OUT="$OUT/macos-$MACOSX_DEPLOYMENT_TARGET"
+		;;
+	10.[0-5] | 10.[0-5].*) echo "The oldest macOS that BubbleRT runs on is 10.6." >&2; exit 2 ;;
+esac
 
 if [ "$(uname)" != Darwin ]; then
 	echo "build.sh is for macOS; use build.bat on Windows." >&2
@@ -55,9 +65,16 @@ MEMORY_JOBS=$(($(sysctl -n hw.memsize) / 2147483648))
 [ "$JOBS" -le "$MEMORY_JOBS" ] || JOBS="$MEMORY_JOBS"
 [ "$JOBS" -ge 1 ] || JOBS=1
 
-COMMON=("${ARCH_FLAGS[@]}" "${OPT[@]}" -fvisibility=hidden -Wall)
+# For old versions of macOS only.
+COMPAT_CFLAGS=() COMPAT_CXXFLAGS=() COMPAT_C=() COMPAT_CXX=() COMPAT_OBJC=() COMPAT_TEXT=()
+CXX_LINK=("$CXX")
+if [ "$OLD_MACOS" = 1 ]; then
+	. "$ROOT/extensions/macos/old/compat.sh"
+fi
+
+COMMON=("${ARCH_FLAGS[@]}" "${OPT[@]}" -fvisibility=hidden -Wall ${COMPAT_CFLAGS[@]+"${COMPAT_CFLAGS[@]}"})
 # The core is C++03, for Visual C++ 2008, which has no snprintf.
-CXXFLAGS=("${COMMON[@]}" -std=gnu++03 -Wno-deprecated-declarations -DLUA_USE_POSIX -DLUA_USE_DLOPEN "-DLUAC_STR_SIZE_TYPE=size_t" -I"$SRC/lua5.1.5-main/src")
+CXXFLAGS=("${COMMON[@]}" ${COMPAT_CXXFLAGS[@]+"${COMPAT_CXXFLAGS[@]}"} -std=gnu++03 -Wno-deprecated-declarations -DLUA_USE_POSIX -DLUA_USE_DLOPEN "-DLUAC_STR_SIZE_TYPE=size_t" -I"$SRC/lua5.1.5-main/src")
 CFLAGS=("${COMMON[@]}" -std=gnu11 -I"$SRC/extension")
 OBJCFLAGS=("${CFLAGS[@]}" -fobjc-arc)
 
@@ -110,6 +127,7 @@ compile_all() {
 
 OBJ="$OUT/obj-$MODE"
 mkdir -p "$OBJ"
+[ "$OLD_MACOS" = 0 ] || build_compat
 
 echo "Compiling Lua 5.1..."
 LUASRC=()
@@ -127,9 +145,10 @@ done
 
 echo "Linking..."
 rm -f "$OBJ/libbubblert.a"
+OBJECTS+=(${COMPAT_CXX[@]+"${COMPAT_CXX[@]}"} ${COMPAT_C[@]+"${COMPAT_C[@]}"})
 xcrun libtool -static -no_warning_for_no_symbols -o "$OBJ/libbubblert.a" "${OBJECTS[@]}"
-"$CXX" "${ARCH_FLAGS[@]}" -o "$OUT/BubbleRT" "$OBJ/main/BubbleRT/main.cpp.o" "$OBJ/libbubblert.a"
-"$CXX" "${ARCH_FLAGS[@]}" -o "$OUT/bubblert_tests" "$OBJ/main/tests/test_main.cpp.o" "$OBJ/libbubblert.a"
+"${CXX_LINK[@]}" "${ARCH_FLAGS[@]}" -o "$OUT/BubbleRT" "$OBJ/main/BubbleRT/main.cpp.o" "$OBJ/libbubblert.a"
+"${CXX_LINK[@]}" "${ARCH_FLAGS[@]}" -o "$OUT/bubblert_tests" "$OBJ/main/tests/test_main.cpp.o" "$OBJ/libbubblert.a"
 
 # The fizzle compiler, from the fizzle repository next to this one, if it is there and newer.
 FIZZLE="$ROOT/../fizzle/bin/fizzle.lua"
@@ -159,48 +178,15 @@ echo "Building Renderer extension..."
 echo "Building Box3D extension..."
 . "$ROOT/extensions/box3d/build.sh"
 
-echo "Building the browser plugin..."
-. "$ROOT/plugins/npapi/build.sh"
+if [ "$OLD_MACOS" = 1 ]; then
+	echo "The browser plugin needs a newer macOS, so it is left out."
+else
+	echo "Building the browser plugin..."
+	. "$ROOT/plugins/npapi/build.sh"
+fi
 
 echo "Built $OUT/BubbleRT"
 
-# The tests do not depend on each other, so they run at once. What each prints is kept together.
 if [ "$RUN_TESTS" = 1 ]; then
-	LOGS="$OUT/test-logs"
-	mkdir -p "$LOGS"
-	export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
-	NAMES=(core)
-	"$OUT/bubblert_tests" "$ROOT/tests" >"$LOGS/core.log" 2>&1 &
-	PIDS=($!)
-	for t in sdl12 renderer ui_windows; do
-		BUBBLERT_EXTENSIONS="$OUT/extensions" "$OUT/BubbleRT" "$ROOT/tests/extensions/$t.lua" >"$LOGS/$t.log" 2>&1 &
-		NAMES+=("$t")
-		PIDS+=($!)
-	done
-	for t in scene physics; do
-		"$OUT/BubbleRT" build "$ROOT/tests/extensions/$t/$t.fzproj" -o "$LOGS/$t.fzx" >/dev/null
-		BUBBLERT_EXTENSIONS="$OUT/extensions" "$OUT/BubbleRT" run "$LOGS/$t.fzx" >"$LOGS/$t.log" 2>&1 &
-		NAMES+=("$t")
-		PIDS+=($!)
-	done
-	# The browser plugin's side of an app, without a browser. The app is given a file and a folder that
-	# it must not get at.
-	if [ -x "$OUT/npapi/test_player" ]; then
-		for t in sandbox input; do
-			"$OUT/BubbleRT" build "$ROOT/plugins/npapi/test/$t/$t.fzproj" -o "$OUT/npapi/$t.fzx" >/dev/null
-			"$OUT/npapi/test_player" "$OUT/npapi/BubbleRT.plugin/Contents/Resources/runtime" "$OUT/npapi/$t.fzx" \
-				"$OUT/npapi/$t.png" 6 -- "$ROOT/README.md" "$LOGS" >"$LOGS/npapi_$t.log" 2>&1 &
-			NAMES+=("npapi_$t")
-			PIDS+=($!)
-		done
-	fi
-	FAILED=()
-	for i in "${!PIDS[@]}"; do
-		wait "${PIDS[$i]}" || FAILED+=("${NAMES[$i]}")
-		cat "$LOGS/${NAMES[$i]}.log"
-	done
-	if [ ${#FAILED[@]} -gt 0 ]; then
-		echo "Failed: ${FAILED[*]}" >&2
-		exit 1
-	fi
+	"$ROOT/tests/run_macos.sh" "$OUT"
 fi

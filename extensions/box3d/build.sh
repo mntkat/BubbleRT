@@ -6,5 +6,6 @@ mkdir -p "$BOX3D_OUT/bin"
 compile_all "$OBJ/box3d" "$CC" "${CFLAGS[@]}" -ffp-contract=off -DBOX3D_DISABLE_AVX2 -I"$B3/include" -I"$B3/src" -- \
 	"$B3"/src/*.c "$ROOT/extensions/box3d/box3d_ext.c"
 "$CC" "${ARCH_FLAGS[@]}" -dynamiclib -install_name @rpath/libbubblert_box3d.dylib \
-	-o "$BOX3D_OUT/bin/libbubblert_box3d.dylib" "${COMPILED[@]}"
+	-o "$BOX3D_OUT/bin/libbubblert_box3d.dylib" "${COMPILED[@]}" \
+	${COMPAT_C[@]+"${COMPAT_C[@]}"}
 cp "$ROOT/extensions/box3d/box3d.fzext" "$B3/LICENSE" "$BOX3D_OUT/"

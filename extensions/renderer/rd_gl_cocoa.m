@@ -3,6 +3,7 @@
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #import "rd_cocoa.h"
 #include "rd_gl_cocoa.h"
+#import "../macos/cocoa_version.h"
 #include <OpenGL/gl.h>
 #include <OpenGL/glext.h>
 
@@ -14,6 +15,7 @@
 	GLuint mask;
 	NSData *mask_data; /* what mask was made from */
 	int width, height, vsync;
+	int texture_width, texture_height; /* larger if the textures must be powers of two */
 	BOOL attached, resized;
 }
 @end
@@ -30,7 +32,7 @@ void *rd_glc_open(char *error) {
 			NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersionLegacy, NSOpenGLPFADoubleBuffer, NSOpenGLPFAColorSize, 24,
 			NSOpenGLPFAAlphaSize, 8, NSOpenGLPFAAllowOfflineRenderers, 0
 		};
-		NSOpenGLPixelFormat *format = [[NSOpenGLPixelFormat alloc] initWithAttributes:attributes];
+		NSOpenGLPixelFormat *format = [[NSOpenGLPixelFormat alloc] initWithAttributes:attributes + (cocoa_is_10_6() ? 2 : 0)];
 		NSOpenGLContext *context = format ? [[NSOpenGLContext alloc] initWithFormat:format shareContext:nil] : nil;
 		if (!context) {
 			rd_set_error(error, "Cannot create an OpenGL context");
@@ -48,12 +50,27 @@ void rd_glc_close(void *context) {
 	}
 }
 
+/* Whether textures can have any size. The oldest Intel graphics want powers of two. */
+static int any_size(void) {
+	const char *version = (const char *)glGetString(GL_VERSION), *extensions = (const char *)glGetString(GL_EXTENSIONS);
+	return (version && version[0] >= '2') || (extensions && strstr(extensions, "GL_ARB_texture_non_power_of_two"));
+}
+
+static int texture_size(int size) {
+	int power = 1;
+	if (any_size()) return size;
+	while (power < size) power *= 2;
+	return power;
+}
+
 /* The current context is the drawing one. */
 static int make_buffers(RdGlSurface *s, int width, int height) {
 	GLint bound = 0, texture = 0;
 	int ok;
 	glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &bound);
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+	s->texture_width = texture_size(width);
+	s->texture_height = texture_size(height);
 	if (!s->framebuffer) {
 		glGenFramebuffersEXT(1, &s->framebuffer);
 		glGenTextures(1, &s->texture);
@@ -62,10 +79,10 @@ static int make_buffers(RdGlSurface *s, int width, int height) {
 	glBindTexture(GL_TEXTURE_2D, s->texture);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, s->texture_width, s->texture_height, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
 	glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
 	glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, s->depth);
-	glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT, GL_DEPTH_COMPONENT24, width, height);
+	glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT, GL_DEPTH_COMPONENT24, s->texture_width, s->texture_height);
 	glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, s->framebuffer);
 	glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, s->texture, 0);
 	glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_RENDERBUFFER_EXT, s->depth);
@@ -90,7 +107,7 @@ void *rd_glc_surface_create(void *context, RdWindow window, int width, int heigh
 		s->vsync = vsync;
 		s->context = [[NSOpenGLContext alloc] initWithFormat:ctx(context).pixelFormat shareContext:ctx(context)];
 		view.wantsBestResolutionOpenGLSurface = YES;
-		view.wantsLayer = YES;
+		if (!cocoa_is_10_6()) view.wantsLayer = YES; /* there, OpenGL draws beside layers, not in them */
 		view.drawsMask = YES;
 		if (!s->context || !make_buffers(s, width, height)) {
 			rd_set_error(error, "OpenGL cannot make a %dx%d frame", width, height);
@@ -131,13 +148,14 @@ int rd_glc_surface_bind(void *context, void *surface) {
 	return 1;
 }
 
-static void fill(GLuint texture, int top_down) {
-	float top = top_down ? 0 : 1, bottom = top_down ? 1 : 0;
+/* Fills the window with the part of a texture from its corner to right, up. */
+static void fill(GLuint texture, float right, float up, int top_down) {
+	float top = top_down ? 0 : up, bottom = top_down ? up : 0;
 	glBindTexture(GL_TEXTURE_2D, texture);
 	glBegin(GL_QUADS);
 	glTexCoord2f(0, bottom); glVertex2f(-1, -1);
-	glTexCoord2f(1, bottom); glVertex2f(1, -1);
-	glTexCoord2f(1, top); glVertex2f(1, 1);
+	glTexCoord2f(right, bottom); glVertex2f(1, -1);
+	glTexCoord2f(right, top); glVertex2f(1, 1);
 	glTexCoord2f(0, top); glVertex2f(-1, 1);
 	glEnd();
 }
@@ -171,8 +189,10 @@ int rd_glc_surface_present(void *context, void *surface) {
 				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 				glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-				glTexImage2D(GL_TEXTURE_2D, 0, GL_INTENSITY8, view.maskWidth, view.maskHeight, 0, GL_LUMINANCE,
-						GL_UNSIGNED_BYTE, mask.bytes);
+				glTexImage2D(GL_TEXTURE_2D, 0, GL_INTENSITY8, texture_size(view.maskWidth), texture_size(view.maskHeight), 0,
+						GL_LUMINANCE, GL_UNSIGNED_BYTE, NULL);
+				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, view.maskWidth, view.maskHeight, GL_LUMINANCE, GL_UNSIGNED_BYTE,
+						mask.bytes);
 			}
 			s->mask_data = mask;
 		}
@@ -184,12 +204,13 @@ int rd_glc_surface_present(void *context, void *surface) {
 		glClear(GL_COLOR_BUFFER_BIT);
 		/* What was blended may have left the frame's alpha below one. */
 		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
-		fill(s->texture, 0);
+		fill(s->texture, (float)s->width / s->texture_width, (float)s->height / s->texture_height, 0);
 		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 		if (mask) {
 			glEnable(GL_BLEND);
 			glBlendFunc(GL_ZERO, GL_SRC_ALPHA);
-			fill(s->mask, 1);
+			fill(s->mask, (float)view.maskWidth / texture_size(view.maskWidth),
+					(float)view.maskHeight / texture_size(view.maskHeight), 1);
 		}
 		[s->context flushBuffer];
 		[ctx(context) makeCurrentContext];

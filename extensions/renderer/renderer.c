@@ -222,7 +222,11 @@ static void m_normal(float *n, const float *m) {
 
 #define STACK_DEPTH 32
 
-#ifdef __APPLE__
+#if defined(__APPLE__) && !RD_HAS_METAL
+static const RdBackend *const all_backends[] = {&rd_gl20_backend, &rd_gles2_backend, &rd_gl11_backend};
+#define BACKEND_NAMES "gl20, gles2, gl11"
+static const char default_order[] = "gl20,gl11";
+#elif defined(__APPLE__)
 static const RdBackend *const all_backends[] = {&rd_metal_backend, &rd_gl20_backend, &rd_gles2_backend, &rd_gl11_backend};
 #define BACKEND_NAMES "metal, gl20, gles2, gl11"
 static const char default_order[] = "metal,gl20,gl11";
@@ -724,7 +728,9 @@ static const RdBackend *find_backend(const char *name, size_t length) {
 
 /* A backend of another system, which a list may name for scripts that run on both. */
 static int is_foreign_backend(const char *name, size_t length) {
-#ifdef __APPLE__
+#if defined(__APPLE__) && !RD_HAS_METAL
+	return (length == 4 && !memcmp(name, "d3d9", 4)) || (length == 5 && !memcmp(name, "metal", 5));
+#elif defined(__APPLE__)
 	return length == 4 && !memcmp(name, "d3d9", 4);
 #elif defined(__EMSCRIPTEN__)
 	return (length == 4 && (!memcmp(name, "d3d9", 4) || !memcmp(name, "gl20", 4) || !memcmp(name, "gl11", 4))) ||

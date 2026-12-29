@@ -28,7 +28,8 @@ assert(r("open_window", 32, 32, "x", "nonsense", HIDDEN) == false)
 assert(r("get_error"):find("nonsense"), r("get_error"))
 assert(r("open_window", 0, 32, "x") == false)
 local backends = r("get_backends")
-assert(#backends == (r("is_embedded") and 1 or 4), "four backends, or one in a web page")
+-- One in a web page, and no Metal in a build for old versions of macOS.
+assert(#backends == (r("is_embedded") and 1 or 4) or #backends == 3, "four backends, or one in a web page")
 
 -- Textures and meshes can be made before a window opens.
 local function rgba(...)
