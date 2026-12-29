@@ -1,11 +1,13 @@
 #include "register_scene_types.h"
 
+#include "code_edit.h"
 #include "containers.h"
 #include "control.h"
 #include "dock.h"
 #include "input_event.h"
 #include "ranges.h"
 #include "resources.h"
+#include "syntax_highlighter.h"
 #include "text_edit.h"
 #include "widget.h"
 #include "widgets.h"
@@ -22,6 +24,8 @@ void register_scene_types() {
 	ClassDB::register_class<StyleBoxLine>();
 	ClassDB::register_class<StyleBoxBarberPole>();
 	ClassDB::register_class<Theme>();
+	ClassDB::register_abstract_class<SyntaxHighlighter>();
+	ClassDB::register_class<CodeHighlighter>();
 	ClassDB::register_abstract_class<ThemeDB>();
 	ClassDB::register_abstract_class<ResourceLoader>();
 	ClassDB::register_abstract_class<InputEvent>();
@@ -60,6 +64,7 @@ void register_scene_types() {
 	ClassDB::register_abstract_class<TextField>();
 	ClassDB::register_class<LineEdit>();
 	ClassDB::register_class<TextEdit>();
+	ClassDB::register_class<CodeEdit>();
 	ClassDB::register_class<Window>();
 	ClassDB::register_class<Popup>();
 	ClassDB::register_class<PopupPanel>();

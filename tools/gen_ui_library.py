@@ -50,6 +50,11 @@ def literal(value, type_name):
     return None
 
 
+def color_numbers(value):
+    """A default color, "(r, g, b, a)" in the engine's words, as the arguments of a fizzle Color."""
+    return ", ".join(repr(float(n)) for n in re.findall(r"[-+.\de]+", str(value)))
+
+
 class Generator:
     def __init__(self, api, variant_types):
         self.classes = {c["name"]: c for c in api}
@@ -95,16 +100,24 @@ class Generator:
         else:
             parameters, names, optional = [], [], []
             required = len(m["args"]) - len(m["default_args"])
+            # Arguments may be left off at the end only, so null stands for a default before another one.
+            values = [literal(v, self.type_of(a)) for v, a in zip(m["default_args"], m["args"][required:])]
+            placed = max([i for i, v in enumerate(values) if v is not None] or [-1]) + required
             for i, a in enumerate(m["args"]):
                 kind, arg = self.type_of(a), argument(a["name"])
                 if i < required:
                     parameters.append("%s : %s" % (arg, kind))
                     names.append(arg)
                     continue
-                value = literal(m["default_args"][i - required], kind)
+                value = values[i - required]
                 if value is None:
                     parameters.append("?%s : %s" % (arg, kind))
-                    optional.append(arg)
+                    if i > placed:
+                        optional.append(arg)
+                    elif kind == "Color":
+                        names.append("%s == null ? new Color(%s) : %s" % (arg, color_numbers(m["default_args"][i - required]), arg))
+                    else:
+                        names.append(arg)
                 else:
                     parameters.append("%s : %s = %s" % (arg, kind, value))
                     names.append(arg)

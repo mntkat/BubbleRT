@@ -1,5 +1,6 @@
 // Tool windows docked around an editor, laid out in Workbench.bxml. Drag their buttons and titles
-// to other sides, or out of the window; the layout is there again the next time.
+// to other sides, or out of the window; the layout is there again the next time. The editors are
+// CodeEdits with colors, folding and completion (Ctrl+Space, or just type).
 //
 // Run with `-- --theme "Dark Red"` for one theme, `-- --backend gl11` for one backend and
 // `-- --demo` to quit by itself.
@@ -10,17 +11,28 @@ using BubbleRT.Core;
 using BubbleRT.UI;
 
 const LAYOUT := "user://layout.json";
+const KEYWORDS := ["class", "extends", "private", "func", "var", "if", "else", "for", "return", "new", "this", "true", "false"];
+const MEMBERS := ["position", "velocity", "jump()", "update(", "isOnFloor()"];
 
 class Workbench extends Widget {
 	private var dock : DockContainer;
 	private var editors : TabContainer;
 	private var log : ItemList;
+	private var highlighter : CodeHighlighter; // One for all the editors.
 
 	func init() : Void {
 		load("app://Workbench.bxml");
 		dock = find("dock");
 		editors = find("editors");
 		log = find("log");
+
+		highlighter = new CodeHighlighter();
+		foreach (var word : String in KEYWORDS) highlighter.addKeywordColor(word, new Color(0.78, 0.35, 0.5, 1.0));
+		highlighter.numberColor = new Color(0.25, 0.55, 0.85, 1.0);
+		highlighter.functionColor = new Color(0.2, 0.55, 0.75, 1.0);
+		highlighter.addColorRegion("\"", "\"", new Color(0.7, 0.5, 0.15, 1.0));
+		highlighter.addColorRegion("//", "", new Color(0.45, 0.55, 0.45, 1.0));
+		highlighter.addColorRegion("/*", "*/", new Color(0.45, 0.55, 0.45, 1.0));
 
 		var theme : OptionButton = find("theme");
 		foreach (var name : String in ThemeDB.getThemeNames()) theme.addItem(name);
@@ -78,12 +90,43 @@ class Workbench extends Widget {
 				return;
 			}
 		}
-		var text := new TextEdit();
-		text.text = "// " + name + "\n";
-		editors.addChild(text);
+		editors.addChild(newEditor(name));
 		editors.setTabTitle(editors.getTabCount() - 1, name);
 		editors.currentTab = editors.getTabCount() - 1;
 		log.addItem("Opened " + name);
+	}
+
+	private func newEditor(name : String) : CodeEdit {
+		var code := new CodeEdit();
+		code.delimiterComments = ["//", "/* */"];
+		code.text = "// " + name + "\n" + App.io.loadText("app://Player.txt");
+		code.syntaxHighlighter = highlighter;
+		code.highlightCurrentLine = true;
+		code.addThemeColorOverride("current_line_color", new Color(0.5, 0.5, 0.5, 0.15)); // The themes' is strong.
+		code.guttersDrawBreakpointsGutter = true;
+		code.guttersDrawBookmarks = true;
+		code.guttersDrawLineNumbers = true;
+		code.guttersDrawFoldGutter = true;
+		code.lineFolding = true;
+		code.lineLengthGuidelines = [100];
+		code.indentAutomatic = true;
+		code.autoBraceCompletionEnabled = true;
+		code.autoBraceCompletionHighlightMatching = true;
+		code.codeCompletionEnabled = true;
+		code.codeCompletionPrefixes = ["."];
+		code.onTextChanged(() => { code.requestCodeCompletion(); });
+		code.onCodeCompletionRequested(() => {
+			foreach (var word : String in MEMBERS) {
+				var kind := word.contains("(") ? CodeEdit.KIND_FUNCTION : CodeEdit.KIND_MEMBER;
+				code.addCodeCompletionOption(kind, word, word);
+			}
+			foreach (var word : String in KEYWORDS) code.addCodeCompletionOption(CodeEdit.KIND_KEYWORD, word, word);
+			code.updateCodeCompletionOptions(false);
+		});
+		code.onBreakpointToggled((line : Int) => {
+			log.addItem(name + ": breakpoint " + (code.isLineBreakpointed(line) ? "on" : "off") + " line " + (line + 1));
+		});
+		return code;
 	}
 
 	private func fill(name : String, items : Array<String>) : Void {

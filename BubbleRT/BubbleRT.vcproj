@@ -483,6 +483,14 @@
 				>
 			</File>
 			<File
+				RelativePath=".\scene\code_edit.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\code_edit.h"
+				>
+			</File>
+			<File
 				RelativePath=".\scene\containers.cpp"
 				>
 			</File>
@@ -544,6 +552,14 @@
 			</File>
 			<File
 				RelativePath=".\scene\resources.h"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\syntax_highlighter.cpp"
+				>
+			</File>
+			<File
+				RelativePath=".\scene\syntax_highlighter.h"
 				>
 			</File>
 			<File

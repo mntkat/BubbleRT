@@ -2088,4 +2088,445 @@ MethodBind *create_static_method_bind(R (*p_method)(P1, P2, P3, P4, P5, P6)) {
 	return bind;
 }
 
+template <class T, class R, class P1, class P2, class P3, class P4, class P5, class P6, class P7>
+class MethodBindT7 : public MethodBind {
+public:
+	typedef R (T::*M)(P1, P2, P3, P4, P5, P6, P7);
+	M method;
+
+	MethodBindT7(M p_method) :
+			method(p_method) {
+		_returns = true;
+		_const = false;
+		_static = false;
+		argument_count = 7;
+		argument_types.push_back(VariantCaster<typename StripRefConst<R>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<R>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P1>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P1>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P2>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P2>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P3>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P3>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P4>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P4>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P5>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P5>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P6>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P6>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P7>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P7>::type>::class_name());
+	}
+
+	virtual Variant call(Object *p_object, const Variant **p_args, int p_argcount, CallError &r_error) {
+		const Variant *a[7];
+		if (!_prepare_args(p_args, p_argcount, a, r_error)) {
+			return Variant();
+		}
+		if (!p_object) {
+			r_error.error = CallError::CALL_ERROR_INSTANCE_IS_NULL;
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P1>::type>::validate(*a[0])) {
+			_argument_error(r_error, 0, VariantCaster<typename StripRefConst<P1>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P2>::type>::validate(*a[1])) {
+			_argument_error(r_error, 1, VariantCaster<typename StripRefConst<P2>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P3>::type>::validate(*a[2])) {
+			_argument_error(r_error, 2, VariantCaster<typename StripRefConst<P3>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P4>::type>::validate(*a[3])) {
+			_argument_error(r_error, 3, VariantCaster<typename StripRefConst<P4>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P5>::type>::validate(*a[4])) {
+			_argument_error(r_error, 4, VariantCaster<typename StripRefConst<P5>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P6>::type>::validate(*a[5])) {
+			_argument_error(r_error, 5, VariantCaster<typename StripRefConst<P6>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P7>::type>::validate(*a[6])) {
+			_argument_error(r_error, 6, VariantCaster<typename StripRefConst<P7>::type>::type());
+			return Variant();
+		}
+		return VariantReturn<typename StripRefConst<R>::type>::convert((static_cast<T *>(p_object)->*method)(VariantCaster<typename StripRefConst<P1>::type>::cast(*a[0]), VariantCaster<typename StripRefConst<P2>::type>::cast(*a[1]), VariantCaster<typename StripRefConst<P3>::type>::cast(*a[2]), VariantCaster<typename StripRefConst<P4>::type>::cast(*a[3]), VariantCaster<typename StripRefConst<P5>::type>::cast(*a[4]), VariantCaster<typename StripRefConst<P6>::type>::cast(*a[5]), VariantCaster<typename StripRefConst<P7>::type>::cast(*a[6])));
+	}
+};
+
+template <class T, class P1, class P2, class P3, class P4, class P5, class P6, class P7>
+class MethodBindT7<T, void, P1, P2, P3, P4, P5, P6, P7> : public MethodBind {
+public:
+	typedef void (T::*M)(P1, P2, P3, P4, P5, P6, P7);
+	M method;
+
+	MethodBindT7(M p_method) :
+			method(p_method) {
+		_returns = false;
+		_const = false;
+		_static = false;
+		argument_count = 7;
+		argument_types.push_back(Variant::NIL);
+		argument_classes.push_back(StringName());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P1>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P1>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P2>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P2>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P3>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P3>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P4>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P4>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P5>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P5>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P6>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P6>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P7>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P7>::type>::class_name());
+	}
+
+	virtual Variant call(Object *p_object, const Variant **p_args, int p_argcount, CallError &r_error) {
+		const Variant *a[7];
+		if (!_prepare_args(p_args, p_argcount, a, r_error)) {
+			return Variant();
+		}
+		if (!p_object) {
+			r_error.error = CallError::CALL_ERROR_INSTANCE_IS_NULL;
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P1>::type>::validate(*a[0])) {
+			_argument_error(r_error, 0, VariantCaster<typename StripRefConst<P1>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P2>::type>::validate(*a[1])) {
+			_argument_error(r_error, 1, VariantCaster<typename StripRefConst<P2>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P3>::type>::validate(*a[2])) {
+			_argument_error(r_error, 2, VariantCaster<typename StripRefConst<P3>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P4>::type>::validate(*a[3])) {
+			_argument_error(r_error, 3, VariantCaster<typename StripRefConst<P4>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P5>::type>::validate(*a[4])) {
+			_argument_error(r_error, 4, VariantCaster<typename StripRefConst<P5>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P6>::type>::validate(*a[5])) {
+			_argument_error(r_error, 5, VariantCaster<typename StripRefConst<P6>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P7>::type>::validate(*a[6])) {
+			_argument_error(r_error, 6, VariantCaster<typename StripRefConst<P7>::type>::type());
+			return Variant();
+		}
+		(static_cast<T *>(p_object)->*method)(VariantCaster<typename StripRefConst<P1>::type>::cast(*a[0]), VariantCaster<typename StripRefConst<P2>::type>::cast(*a[1]), VariantCaster<typename StripRefConst<P3>::type>::cast(*a[2]), VariantCaster<typename StripRefConst<P4>::type>::cast(*a[3]), VariantCaster<typename StripRefConst<P5>::type>::cast(*a[4]), VariantCaster<typename StripRefConst<P6>::type>::cast(*a[5]), VariantCaster<typename StripRefConst<P7>::type>::cast(*a[6]));
+		return Variant();
+	}
+};
+
+template <class T, class R, class P1, class P2, class P3, class P4, class P5, class P6, class P7>
+MethodBind *create_method_bind(R (T::*p_method)(P1, P2, P3, P4, P5, P6, P7)) {
+	MethodBind *bind = new MethodBindT7<T, R, P1, P2, P3, P4, P5, P6, P7>(p_method);
+	bind->set_instance_class(T::get_class_static());
+	return bind;
+}
+
+template <class T, class R, class P1, class P2, class P3, class P4, class P5, class P6, class P7>
+class MethodBindTC7 : public MethodBind {
+public:
+	typedef R (T::*M)(P1, P2, P3, P4, P5, P6, P7) const;
+	M method;
+
+	MethodBindTC7(M p_method) :
+			method(p_method) {
+		_returns = true;
+		_const = true;
+		_static = false;
+		argument_count = 7;
+		argument_types.push_back(VariantCaster<typename StripRefConst<R>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<R>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P1>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P1>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P2>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P2>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P3>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P3>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P4>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P4>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P5>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P5>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P6>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P6>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P7>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P7>::type>::class_name());
+	}
+
+	virtual Variant call(Object *p_object, const Variant **p_args, int p_argcount, CallError &r_error) {
+		const Variant *a[7];
+		if (!_prepare_args(p_args, p_argcount, a, r_error)) {
+			return Variant();
+		}
+		if (!p_object) {
+			r_error.error = CallError::CALL_ERROR_INSTANCE_IS_NULL;
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P1>::type>::validate(*a[0])) {
+			_argument_error(r_error, 0, VariantCaster<typename StripRefConst<P1>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P2>::type>::validate(*a[1])) {
+			_argument_error(r_error, 1, VariantCaster<typename StripRefConst<P2>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P3>::type>::validate(*a[2])) {
+			_argument_error(r_error, 2, VariantCaster<typename StripRefConst<P3>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P4>::type>::validate(*a[3])) {
+			_argument_error(r_error, 3, VariantCaster<typename StripRefConst<P4>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P5>::type>::validate(*a[4])) {
+			_argument_error(r_error, 4, VariantCaster<typename StripRefConst<P5>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P6>::type>::validate(*a[5])) {
+			_argument_error(r_error, 5, VariantCaster<typename StripRefConst<P6>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P7>::type>::validate(*a[6])) {
+			_argument_error(r_error, 6, VariantCaster<typename StripRefConst<P7>::type>::type());
+			return Variant();
+		}
+		return VariantReturn<typename StripRefConst<R>::type>::convert((static_cast<T *>(p_object)->*method)(VariantCaster<typename StripRefConst<P1>::type>::cast(*a[0]), VariantCaster<typename StripRefConst<P2>::type>::cast(*a[1]), VariantCaster<typename StripRefConst<P3>::type>::cast(*a[2]), VariantCaster<typename StripRefConst<P4>::type>::cast(*a[3]), VariantCaster<typename StripRefConst<P5>::type>::cast(*a[4]), VariantCaster<typename StripRefConst<P6>::type>::cast(*a[5]), VariantCaster<typename StripRefConst<P7>::type>::cast(*a[6])));
+	}
+};
+
+template <class T, class P1, class P2, class P3, class P4, class P5, class P6, class P7>
+class MethodBindTC7<T, void, P1, P2, P3, P4, P5, P6, P7> : public MethodBind {
+public:
+	typedef void (T::*M)(P1, P2, P3, P4, P5, P6, P7) const;
+	M method;
+
+	MethodBindTC7(M p_method) :
+			method(p_method) {
+		_returns = false;
+		_const = true;
+		_static = false;
+		argument_count = 7;
+		argument_types.push_back(Variant::NIL);
+		argument_classes.push_back(StringName());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P1>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P1>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P2>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P2>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P3>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P3>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P4>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P4>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P5>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P5>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P6>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P6>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P7>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P7>::type>::class_name());
+	}
+
+	virtual Variant call(Object *p_object, const Variant **p_args, int p_argcount, CallError &r_error) {
+		const Variant *a[7];
+		if (!_prepare_args(p_args, p_argcount, a, r_error)) {
+			return Variant();
+		}
+		if (!p_object) {
+			r_error.error = CallError::CALL_ERROR_INSTANCE_IS_NULL;
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P1>::type>::validate(*a[0])) {
+			_argument_error(r_error, 0, VariantCaster<typename StripRefConst<P1>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P2>::type>::validate(*a[1])) {
+			_argument_error(r_error, 1, VariantCaster<typename StripRefConst<P2>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P3>::type>::validate(*a[2])) {
+			_argument_error(r_error, 2, VariantCaster<typename StripRefConst<P3>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P4>::type>::validate(*a[3])) {
+			_argument_error(r_error, 3, VariantCaster<typename StripRefConst<P4>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P5>::type>::validate(*a[4])) {
+			_argument_error(r_error, 4, VariantCaster<typename StripRefConst<P5>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P6>::type>::validate(*a[5])) {
+			_argument_error(r_error, 5, VariantCaster<typename StripRefConst<P6>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P7>::type>::validate(*a[6])) {
+			_argument_error(r_error, 6, VariantCaster<typename StripRefConst<P7>::type>::type());
+			return Variant();
+		}
+		(static_cast<T *>(p_object)->*method)(VariantCaster<typename StripRefConst<P1>::type>::cast(*a[0]), VariantCaster<typename StripRefConst<P2>::type>::cast(*a[1]), VariantCaster<typename StripRefConst<P3>::type>::cast(*a[2]), VariantCaster<typename StripRefConst<P4>::type>::cast(*a[3]), VariantCaster<typename StripRefConst<P5>::type>::cast(*a[4]), VariantCaster<typename StripRefConst<P6>::type>::cast(*a[5]), VariantCaster<typename StripRefConst<P7>::type>::cast(*a[6]));
+		return Variant();
+	}
+};
+
+template <class T, class R, class P1, class P2, class P3, class P4, class P5, class P6, class P7>
+MethodBind *create_method_bind(R (T::*p_method)(P1, P2, P3, P4, P5, P6, P7) const) {
+	MethodBind *bind = new MethodBindTC7<T, R, P1, P2, P3, P4, P5, P6, P7>(p_method);
+	bind->set_instance_class(T::get_class_static());
+	return bind;
+}
+
+template <class R, class P1, class P2, class P3, class P4, class P5, class P6, class P7>
+class MethodBindS7 : public MethodBind {
+public:
+	typedef R (*M)(P1, P2, P3, P4, P5, P6, P7);
+	M method;
+
+	MethodBindS7(M p_method) :
+			method(p_method) {
+		_returns = true;
+		_const = false;
+		_static = true;
+		argument_count = 7;
+		argument_types.push_back(VariantCaster<typename StripRefConst<R>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<R>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P1>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P1>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P2>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P2>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P3>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P3>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P4>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P4>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P5>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P5>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P6>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P6>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P7>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P7>::type>::class_name());
+	}
+
+	virtual Variant call(Object *p_object, const Variant **p_args, int p_argcount, CallError &r_error) {
+		const Variant *a[7];
+		if (!_prepare_args(p_args, p_argcount, a, r_error)) {
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P1>::type>::validate(*a[0])) {
+			_argument_error(r_error, 0, VariantCaster<typename StripRefConst<P1>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P2>::type>::validate(*a[1])) {
+			_argument_error(r_error, 1, VariantCaster<typename StripRefConst<P2>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P3>::type>::validate(*a[2])) {
+			_argument_error(r_error, 2, VariantCaster<typename StripRefConst<P3>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P4>::type>::validate(*a[3])) {
+			_argument_error(r_error, 3, VariantCaster<typename StripRefConst<P4>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P5>::type>::validate(*a[4])) {
+			_argument_error(r_error, 4, VariantCaster<typename StripRefConst<P5>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P6>::type>::validate(*a[5])) {
+			_argument_error(r_error, 5, VariantCaster<typename StripRefConst<P6>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P7>::type>::validate(*a[6])) {
+			_argument_error(r_error, 6, VariantCaster<typename StripRefConst<P7>::type>::type());
+			return Variant();
+		}
+		return VariantReturn<typename StripRefConst<R>::type>::convert(method(VariantCaster<typename StripRefConst<P1>::type>::cast(*a[0]), VariantCaster<typename StripRefConst<P2>::type>::cast(*a[1]), VariantCaster<typename StripRefConst<P3>::type>::cast(*a[2]), VariantCaster<typename StripRefConst<P4>::type>::cast(*a[3]), VariantCaster<typename StripRefConst<P5>::type>::cast(*a[4]), VariantCaster<typename StripRefConst<P6>::type>::cast(*a[5]), VariantCaster<typename StripRefConst<P7>::type>::cast(*a[6])));
+	}
+};
+
+template <class P1, class P2, class P3, class P4, class P5, class P6, class P7>
+class MethodBindS7<void, P1, P2, P3, P4, P5, P6, P7> : public MethodBind {
+public:
+	typedef void (*M)(P1, P2, P3, P4, P5, P6, P7);
+	M method;
+
+	MethodBindS7(M p_method) :
+			method(p_method) {
+		_returns = false;
+		_const = false;
+		_static = true;
+		argument_count = 7;
+		argument_types.push_back(Variant::NIL);
+		argument_classes.push_back(StringName());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P1>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P1>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P2>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P2>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P3>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P3>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P4>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P4>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P5>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P5>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P6>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P6>::type>::class_name());
+		argument_types.push_back(VariantCaster<typename StripRefConst<P7>::type>::type());
+		argument_classes.push_back(VariantCaster<typename StripRefConst<P7>::type>::class_name());
+	}
+
+	virtual Variant call(Object *p_object, const Variant **p_args, int p_argcount, CallError &r_error) {
+		const Variant *a[7];
+		if (!_prepare_args(p_args, p_argcount, a, r_error)) {
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P1>::type>::validate(*a[0])) {
+			_argument_error(r_error, 0, VariantCaster<typename StripRefConst<P1>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P2>::type>::validate(*a[1])) {
+			_argument_error(r_error, 1, VariantCaster<typename StripRefConst<P2>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P3>::type>::validate(*a[2])) {
+			_argument_error(r_error, 2, VariantCaster<typename StripRefConst<P3>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P4>::type>::validate(*a[3])) {
+			_argument_error(r_error, 3, VariantCaster<typename StripRefConst<P4>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P5>::type>::validate(*a[4])) {
+			_argument_error(r_error, 4, VariantCaster<typename StripRefConst<P5>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P6>::type>::validate(*a[5])) {
+			_argument_error(r_error, 5, VariantCaster<typename StripRefConst<P6>::type>::type());
+			return Variant();
+		}
+		if (!VariantCaster<typename StripRefConst<P7>::type>::validate(*a[6])) {
+			_argument_error(r_error, 6, VariantCaster<typename StripRefConst<P7>::type>::type());
+			return Variant();
+		}
+		method(VariantCaster<typename StripRefConst<P1>::type>::cast(*a[0]), VariantCaster<typename StripRefConst<P2>::type>::cast(*a[1]), VariantCaster<typename StripRefConst<P3>::type>::cast(*a[2]), VariantCaster<typename StripRefConst<P4>::type>::cast(*a[3]), VariantCaster<typename StripRefConst<P5>::type>::cast(*a[4]), VariantCaster<typename StripRefConst<P6>::type>::cast(*a[5]), VariantCaster<typename StripRefConst<P7>::type>::cast(*a[6]));
+		return Variant();
+	}
+};
+
+template <class R, class P1, class P2, class P3, class P4, class P5, class P6, class P7>
+MethodBind *create_static_method_bind(R (*p_method)(P1, P2, P3, P4, P5, P6, P7)) {
+	MethodBind *bind = new MethodBindS7<R, P1, P2, P3, P4, P5, P6, P7>(p_method);
+	return bind;
+}
+
 #endif
