@@ -1,0 +1,22 @@
+class Player extends Sprite {
+	private var jumps := 0;
+
+	/* Jumps from the floor,
+	   and once more in the air. */
+	func jump() : Void {
+		if (isOnFloor()) {
+			jumps = 0;
+		}
+		if (jumps < 2) {
+			velocity.y = -320;
+			jumps += 1; // TODO
+		}
+	}
+
+	//region Every frame
+	func update(delta : Float) : Void {
+		position += velocity * delta;
+		print("at " + position);
+	}
+	//endregion
+}

@@ -401,6 +401,18 @@ class BxmlBuilder {
 				r_value = color;
 				return true;
 			}
+			case Variant::ARRAY: { // "80, 100" or "//, /* */"
+				std::vector<String> parts = str_split(p_text, ",");
+				Array list;
+				for (size_t i = 0; i < parts.size(); i++) {
+					String part = str_strip_edges(parts[i]);
+					if (!part.empty()) {
+						list.push_back(str_is_valid_int(part) ? Variant(str_to_int(part)) : Variant(part));
+					}
+				}
+				r_value = list;
+				return true;
+			}
 			case Variant::OBJECT: {
 				if (p_info.hint_string == "ButtonGroup") {
 					Ref<ButtonGroup> *group = groups.getptr(p_text);

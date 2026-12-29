@@ -27,6 +27,8 @@ MethodDefinition D_METHOD(const char *p_name, const char *p_arg1, const char *p_
 		const char *p_arg4, const char *p_arg5);
 MethodDefinition D_METHOD(const char *p_name, const char *p_arg1, const char *p_arg2, const char *p_arg3,
 		const char *p_arg4, const char *p_arg5, const char *p_arg6);
+MethodDefinition D_METHOD(const char *p_name, const char *p_arg1, const char *p_arg2, const char *p_arg3,
+		const char *p_arg4, const char *p_arg5, const char *p_arg6, const char *p_arg7);
 
 #define DEFVAL(m_value) Variant(m_value)
 
@@ -116,7 +118,7 @@ public:
 	static void set_class_enabled(const StringName &p_class, bool p_enable);
 	static bool is_class_enabled(const StringName &p_class);
 
-	// Methods. Up to six arguments; the last ones may have defaults (DEFVAL).
+	// Methods. Up to seven arguments; the last ones may have defaults (DEFVAL).
 	template <class M>
 	static MethodBind *bind_method(const MethodDefinition &p_def, M p_method) {
 		return _bind_method(create_method_bind(p_method), p_def, std::vector<Variant>());
@@ -142,6 +144,16 @@ public:
 		defaults.push_back(p_def1);
 		defaults.push_back(p_def2);
 		defaults.push_back(p_def3);
+		return _bind_method(create_method_bind(p_method), p_def, defaults);
+	}
+	template <class M>
+	static MethodBind *bind_method(const MethodDefinition &p_def, M p_method, const Variant &p_def1,
+			const Variant &p_def2, const Variant &p_def3, const Variant &p_def4) {
+		std::vector<Variant> defaults;
+		defaults.push_back(p_def1);
+		defaults.push_back(p_def2);
+		defaults.push_back(p_def3);
+		defaults.push_back(p_def4);
 		return _bind_method(create_method_bind(p_method), p_def, defaults);
 	}
 	template <class M>

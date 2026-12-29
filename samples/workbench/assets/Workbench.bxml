@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<bxml fullscreen="true" name="workbench">
+	<body>
+		<VBoxContainer fullRect="true" separation="0">
+			<PanelContainer themeTypeVariation="Topbar">
+				<HBoxContainer separation="4">
+					<MenuButton name="windowMenu" text="Window"/>
+					<Control sizeFlagsHorizontal="expandFill"/>
+					<Label text="Theme" verticalAlignment="center"/>
+					<OptionButton name="theme" customMinimumSize="130, 0"/>
+				</HBoxContainer>
+			</PanelContainer>
+			<DockContainer name="dock" sizeFlagsVertical="expandFill" leftSize="210" rightSize="200" bottomSize="150">
+				<TabContainer name="editors"/>
+				<ToolWindow name="project" title="Project" shortcut="1" icon="bubblert://UI/Theme/folder-horizontal.png">
+					<ItemList name="files"/>
+				</ToolWindow>
+				<ToolWindow name="structure" title="Structure" shortcut="7" split="true">
+					<ItemList name="outline"/>
+				</ToolWindow>
+				<ToolWindow name="run" title="Run" shortcut="4" dockSide="bottom">
+					<ItemList name="output"/>
+				</ToolWindow>
+				<ToolWindow name="todo" title="TODO" shortcut="6" dockSide="bottom" visible="false">
+					<ItemList name="todos"/>
+				</ToolWindow>
+				<ToolWindow name="events" title="Event Log" dockSide="bottom" split="true" visible="false">
+					<ItemList name="log"/>
+				</ToolWindow>
+				<ToolWindow name="notes" title="Notes" dockSide="right" viewMode="undock" visible="false">
+					<TextEdit name="notesText" text="This one is over the editor, and hides when you go on."/>
+				</ToolWindow>
+				<ToolWindow name="colors" title="Colors" dockSide="right" split="true" viewMode="float" visible="false" floatSize="260, 160">
+					<MarginContainer margin="10">
+						<VBoxContainer separation="8">
+							<HSlider name="red" maxValue="255" value="90"/>
+							<HSlider name="green" maxValue="255" value="140"/>
+							<HSlider name="blue" maxValue="255" value="220"/>
+							<ColorRect name="mixed" sizeFlagsVertical="expandFill" color="#5a8cdc"/>
+						</VBoxContainer>
+					</MarginContainer>
+				</ToolWindow>
+			</DockContainer>
+		</VBoxContainer>
+	</body>
+</bxml>

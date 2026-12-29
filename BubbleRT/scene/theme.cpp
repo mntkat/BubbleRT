@@ -3,6 +3,8 @@
 #include "canvas.h"
 #include "resources.h"
 
+#include <math.h>
+
 // Theme
 
 static const char *const data_type_names[Theme::DATA_TYPE_MAX] = { "colors", "constants", "fonts", "font_sizes", "icons",
@@ -66,6 +68,9 @@ bool Theme::_set(const StringName &p_name, const Variant &p_value) {
 		none->set_content_margin_all(4);
 		set_item(data_type, name, type, none);
 		return true;
+	}
+	if (data_type == DATA_TYPE_COLOR && type == "TextEdit" && name == "code_folding_color") {
+		return true; // Left from Godot 3, and as dark as the background in the dark themes. CodeEdit has its own.
 	}
 	if (data_type >= DATA_TYPE_FONT && data_type != DATA_TYPE_FONT_SIZE && !p_value.as_object()) {
 		return true;
@@ -341,6 +346,25 @@ Ref<Theme> ThemeDB::get_fallback_theme(bool p_light) {
 		t->set_stylebox("focus", type, flat(none, 4, 6, 5, accent, 1));
 	}
 
+	t->set_color("current_line_color", "TextEdit", Color(ink.r, ink.g, ink.b, 0.07f));
+	t->set_color("line_number_color", "CodeEdit", Color(ink.r, ink.g, ink.b, 0.45f));
+	t->set_color("line_length_guideline_color", "CodeEdit", Color(ink.r, ink.g, ink.b, 0.15f));
+	t->set_color("code_folding_color", "CodeEdit", Color(ink.r, ink.g, ink.b, 0.65f));
+	t->set_color("folded_code_region_color", "CodeEdit", Color(0.68f, 0.46f, 0.77f, 0.2f));
+	t->set_color("breakpoint_color", "CodeEdit", Color(0.9f, 0.29f, 0.3f));
+	t->set_color("bookmark_color", "CodeEdit", Color(0.35f, 0.55f, 1.0f));
+	t->set_color("executing_line_color", "CodeEdit", p_light ? Color(0.85f, 0.65f, 0) : Color(0.98f, 0.89f, 0.27f));
+	t->set_color("brace_mismatch_color", "CodeEdit", Color(1, 0.2f, 0.2f));
+	t->set_color("completion_background_color", "CodeEdit", panel);
+	t->set_color("completion_selected_color", "CodeEdit", Color(accent.r, accent.g, accent.b, 0.6f));
+	t->set_color("completion_existing_color", "CodeEdit", Color(ink.r, ink.g, ink.b, 0.15f));
+	t->set_color("completion_scroll_color", "CodeEdit", Color(ink.r, ink.g, ink.b, 0.3f));
+	t->set_color("completion_scroll_hovered_color", "CodeEdit", Color(ink.r, ink.g, ink.b, 0.45f));
+	t->set_stylebox("completion", "CodeEdit", flat(panel, 0, 1, 1, line, 1));
+	t->set_constant("completion_lines", "CodeEdit", 7);
+	t->set_constant("completion_max_width", "CodeEdit", 50);
+	t->set_constant("completion_scroll_width", "CodeEdit", 6);
+
 	t->set_stylebox("panel", "Panel", flat(panel, 4, 6, 6));
 	t->set_stylebox("panel", "PanelContainer", flat(panel, 4, 6, 6));
 	t->set_stylebox("panel", "Popup", flat(panel, 4, 6, 6, line, 1));
@@ -412,6 +436,21 @@ Ref<Theme> ThemeDB::get_fallback_theme(bool p_light) {
 	t->set_stylebox("panel", "TabContainer", flat(panel, 4, 6, 6));
 	t->set_stylebox("panel", "ScrollContainer", empty_box(0, 0));
 
+	// See-through, to go with the background of any theme.
+	static const char *const docks[] = { "DockContainer", "ToolWindow" };
+	for (int i = 0; i < 2; i++) {
+		StringName type(docks[i]);
+		t->set_stylebox("button_normal", type, empty_box(9, 3));
+		t->set_stylebox("button_hover", type, flat(Color(ink.r, ink.g, ink.b, 0.1f), 0, 9, 3));
+		t->set_stylebox("button_pressed", type, flat(Color(ink.r, ink.g, ink.b, 0.2f), 0, 9, 3));
+		t->set_color("font_color", type, ink);
+		t->set_color("line_color", type, line);
+	}
+	t->set_stylebox("stripe", "DockContainer", flat(Color(ink.r, ink.g, ink.b, 0.04f), 0, 0, 0));
+	t->set_constant("separation", "DockContainer", 5);
+	t->set_stylebox("title", "ToolWindow", flat(Color(ink.r, ink.g, ink.b, 0.08f), 0, 6, 3));
+	t->set_stylebox("panel", "ToolWindow", empty_box(0, 0));
+
 	t->set_constant("separation", "BoxContainer", 4);
 	t->set_constant("separation", "SplitContainer", 10);
 	t->set_constant("h_separation", "GridContainer", 4);
@@ -478,6 +517,54 @@ Ref<Texture2D> ThemeDB::get_builtin_icon(const String &p_name, bool p_light, con
 		static const float a[] = { 3, 3, 9, 9 }, b[] = { 9, 3, 3, 9 };
 		stroke(img, a, 2, 1.6f, white);
 		stroke(img, b, 2, 1.6f, white);
+	} else if (p_name == "tool_options") { // A gear.
+		img.create(14, 14);
+		float ring[26];
+		for (int i = 0; i <= 12; i++) {
+			float a = (float)i * 3.14159265f / 6, x = cosf(a), y = sinf(a);
+			ring[i * 2] = 7 + x * 3.2f;
+			ring[i * 2 + 1] = 7 + y * 3.2f;
+			if (i < 12 && i % 3 == 0) {
+				const float tooth[] = { 7 + x * 3.5f, 7 + y * 3.5f, 7 + x * 6, 7 + y * 6 };
+				stroke(img, tooth, 2, 2, ink);
+			}
+		}
+		for (int i = 0; i < 4; i++) {
+			float x = i % 2 ? 0.707f : -0.707f, y = i / 2 ? 0.707f : -0.707f;
+			const float tooth[] = { 7 + x * 3.5f, 7 + y * 3.5f, 7 + x * 6, 7 + y * 6 };
+			stroke(img, tooth, 2, 2, ink);
+		}
+		stroke(img, ring, 13, 1.8f, ink);
+	} else if (p_name == "tool_hide") {
+		img.create(14, 14);
+		static const float bar[] = { 3, 7, 11, 7 };
+		stroke(img, bar, 2, 1.8f, ink);
+	} else if (p_name == "can_fold" || p_name == "can_fold_code_region") { // White from here on: CodeEdit colors them.
+		img.create(12, 12);
+		static const float down[] = { 2.5f, 4.5f, 6, 8, 9.5f, 4.5f };
+		stroke(img, down, 3, 1.6f, white);
+	} else if (p_name == "folded" || p_name == "folded_code_region") {
+		img.create(12, 12);
+		static const float right[] = { 4.5f, 2.5f, 8, 6, 4.5f, 9.5f };
+		stroke(img, right, 3, 1.6f, white);
+	} else if (p_name == "folded_eol_icon") {
+		img.create(16, 12);
+		for (int i = 0; i < 3; i++) {
+			img.fill_rounded_rect(Rect2(2.0f + i * 5, 5, 2.5f, 2.5f), 1.2f, white);
+		}
+	} else if (p_name == "breakpoint") {
+		img.create(12, 12);
+		img.fill_rounded_rect(Rect2(1, 1, 10, 10), 5, white);
+	} else if (p_name == "bookmark") {
+		img.create(12, 12);
+		const Vector2 left[4] = { Vector2(3, 1), Vector2(6, 1), Vector2(6, 8), Vector2(3, 11) };
+		const Vector2 right[4] = { Vector2(6, 1), Vector2(9, 1), Vector2(9, 11), Vector2(6, 8) };
+		img.fill_polygon(left, 4, white);
+		img.fill_polygon(right, 4, white);
+	} else if (p_name == "executing_line") {
+		img.create(12, 12);
+		const Vector2 arrow[3] = { Vector2(2, 1.5f), Vector2(10.5f, 6), Vector2(2, 10.5f) };
+		img.fill_polygon(arrow, 3, white);
 	} else if (p_name == "h_grabber" || p_name == "v_grabber") {
 		bool vertical = p_name[0] == 'h'; // Between columns: dots in a column.
 		img.create(vertical ? 4 : 24, vertical ? 24 : 4);

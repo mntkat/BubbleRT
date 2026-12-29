@@ -99,7 +99,7 @@ The rest of this file has Windows commands and paths. On macOS, `.\build\BubbleR
 
 ### Generated code
 
-`tools\gen_method_bind.py` generates `core\method_bind.gen.h`, the method binds for 0 to 6
+`tools\gen_method_bind.py` generates `core\method_bind.gen.h`, the method binds for 0 to 7
 arguments. Run it again if you change how many arguments are supported.
 
 ## Projects and packages
@@ -825,9 +825,9 @@ draws them inside the window instead, for screenshots, for example.
 
 | | |
 |---|---|
-| Containers | `HBoxContainer`, `VBoxContainer`, `GridContainer`, `MarginContainer`, `CenterContainer`, `PanelContainer`, `HFlowContainer`, `VFlowContainer`, `HSplitContainer`, `VSplitContainer`, `ScrollContainer`, `TabContainer` |
+| Containers | `HBoxContainer`, `VBoxContainer`, `GridContainer`, `MarginContainer`, `CenterContainer`, `PanelContainer`, `HFlowContainer`, `VFlowContainer`, `HSplitContainer`, `VSplitContainer`, `ScrollContainer`, `TabContainer`, `DockContainer` (see [Tool windows](#tool-windows)) |
 | Buttons | `Button`, `CheckBox` (a radio button in a `ButtonGroup`), `CheckButton`, `OptionButton`, `MenuButton` |
-| Text | `Label`, `LineEdit`, `TextEdit` |
+| Text | `Label`, `LineEdit`, `TextEdit`, `CodeEdit` (see [Code editor](#code-editor)) |
 | Numbers | `HSlider`, `VSlider`, `SpinBox`, `ProgressBar`, `HScrollBar`, `VScrollBar` |
 | Other | `Panel`, `ColorRect`, `TextureRect` (PNG), `ItemList`, `TabBar`, `HSeparator`, `VSeparator`, `Popup`, `PopupPanel`, `PopupMenu`, `Widget` |
 
@@ -841,11 +841,73 @@ and `connect`. For a control of your own, connect to a `Control`'s `draw` signal
 `lib/bubblert/assets/UI/Classes.fz` is generated from the engine's classes: after changing what
 one binds, build, run `python tools\gen_ui_library.py` and build again.
 
+### Tool windows
+
+A `DockContainer` has `ToolWindow`s around a center, as classic IntelliJ does. Every edge with tool windows has
+a stripe of buttons that show and hide them. Whatever else is in the container is the center.
+
+```xml
+<DockContainer name="dock" fullRect="true" leftSize="220" bottomSize="160">
+	<TabContainer name="editors"/>
+	<ToolWindow name="project" title="Project" shortcut="1"><ItemList/></ToolWindow>
+	<ToolWindow name="structure" title="Structure" split="true"><ItemList/></ToolWindow>
+	<ToolWindow name="run" title="Run" dockSide="bottom" visible="false"><TextEdit/></ToolWindow>
+</DockContainer>
+```
+
+- A tool window is open while it is `visible`. `activate()` also gives it the focus.
+- `dockSide` is `left`, `top`, `right` or `bottom`. Each side has two places, the second for those with `split` on,
+  and a place shows one tool window at a time: opening one hides the other.
+- `viewMode` is `dockPinned`, `dockUnpinned` (hides when something else is used), `undock` (the same, and lies over the
+  center), `float` (a window above the main one) or `window` (one like any other). In a web page, the last two are `undock`.
+- Buttons and titles can be dragged to another side or place, or out of the window to float. The title of a
+  floating one can be dragged back. The bars between resize, and a right click or the gear has the rest.
+- `shortcut` is a digit: Alt+1, or Command+1 on macOS, opens the tool window, focuses it, or hides it if it has the focus. Escape goes back to
+  the center, Shift+Escape also hides the tool window, and Ctrl+Shift+F12 hides or restores all docked ones (`toggleToolWindows()`).
+- `available` off takes away the button too, for one that has no use at the moment.
+- `saveLayout()` gives a `Dictionary` that can be written as JSON, and `loadLayout(layout)` takes it. Tool windows
+  are known by their `name`, so give them one. `layout_changed` says when to save.
+
+A floating tool window is moved into a `Window` in the `DockContainer`, so its parent changes; `find` still finds it.
+The [workbench](samples/workbench/assets/Main.fz) sample has all of this.
+
+### Code editor
+
+`CodeEdit` is a `TextEdit` for source code, with Godot's properties, methods and signals. All of it is
+off until it is asked for:
+
+```xml
+<CodeEdit name="code" guttersDrawLineNumbers="true" guttersDrawFoldGutter="true" lineFolding="true"
+	delimiterComments="//, /* */" indentAutomatic="true" autoBraceCompletionEnabled="true"
+	codeCompletionEnabled="true" codeCompletionPrefixes="." lineLengthGuidelines="80, 100"/>
+```
+
+- **Gutters** show breakpoints, bookmarks, the executing line, line numbers and folds. A click sets a
+  breakpoint, and Shift+click a bookmark. They stay with their lines while the text changes, and
+  `breakpoint_toggled` tells of each line that gets or loses a breakpoint, also when it only moved.
+- **Colors** come from a `syntaxHighlighter`, which any `TextEdit` takes: a `CodeHighlighter` has colors for keywords,
+  numbers, symbols, functions, members and regions such as comments. Editors may share one.
+- **Folding** hides indented blocks, long strings and comments, and code regions (`//region Name` to `//endregion`).
+- **Completion** is up to the app: on `code_completion_requested`, call `addCodeCompletionOption` for each option,
+  whatever is typed, and then `updateCodeCompletionOptions`. Ctrl+Space asks for it; to have it while typing, call
+  `requestCodeCompletion` on `text_changed`. Enter puts the option in, and Tab also replaces the rest of the word.
+- **Symbols**: with `symbolLookupOnClick`, Ctrl and the mouse over a word emit `symbol_validate`. Answer with
+  `setSymbolLookupWordAsValid(true)`, and a click emits `symbol_lookup`.
+
+```fizzle
+code.onCodeCompletionRequested(() => {
+	code.addCodeCompletionOption(CodeEdit.KIND_FUNCTION, "print()", "print()");
+	code.updateCodeCompletionOptions(false);
+});
+```
+
+Unlike Godot's, it has one caret, and `text_changed` comes at once rather than at the end of the frame.
+
 ### BXML
 
 An element is a class; `sunaba.ui.Button` and `Button` are the same. An attribute is a property in
 camelCase, with a value of its type: `text`, `12`, `true`, `x, y` for a Vector2, `#ff8000` for a
-color, a name (`center`, `HorizontalAlignment.center`) or number for a choice, and a path for a
+color, `80, 100` or `//, /* */` for an array, a name (`center`, `HorizontalAlignment.center`) or number for a choice, and a path for a
 picture or a font. Paths may be relative to the BXML file. Text inside an element is its `text`.
 
 These attributes are not properties:
@@ -1018,7 +1080,8 @@ is a small game with a scene file, a prefab, a HUD and sound:
 `tests/lua/*.lua` against the bindings, then builds and runs the sample projects in
 `tests/projects`: a Lua app, which uses `__ioManager` with a library (`hello_lib.fzl`) and
 `user://`, a fizzle app on the core library, one on the UI library, and one on the scene library. `tests/lua/test_ui.lua` checks
-layout, input, editing, menus and BXML in a window that is never opened.
+layout, input, editing, menus and BXML in a window that is never opened, and `tests/lua/test_dock.lua` does the same for tool windows,
+as `tests/lua/test_code_edit.lua` does for the code editor.
 
 The native extension tests load the sample extension as an installed one
 (`build\test_extensions`). They use its classes from C++ (`ClassDB`) and from Lua
@@ -1045,6 +1108,6 @@ passed.
 - Packages do not record the libraries they need: `"libraries"` is used at build time only,
   and running an app mounts the installed and `--lib` libraries.
 - Script classes (`NativeObject.new` with a script type other than 0) and Sunaba's other API
-  classes are not implemented. Of its `sunaba.ui`, there is no `Tree`, `RichTextLabel`, `CodeEdit`,
+  classes are not implemented. Of its `sunaba.ui`, there is no `Tree`, `RichTextLabel`,
   `GraphEdit`, color picker, dialogs or submenus. Text has no right-to-left layout or color emoji, and
   the UI is not scaled on high-DPI screens.
