@@ -78,11 +78,14 @@ if not exist "%OBJ%\project\project.obj" exit /b 1
 cl %CFLAGS% /Fo"%OBJ%\main\\" "%SRC%\main.cpp" "%ROOT%tests\test_main.cpp" | findstr /V /R /C:"^[a-zA-Z_0-9]*\.cpp$"
 if not exist "%OBJ%\main\main.obj" exit /b 1
 
+rc /fo"%OBJ%\main\main.res" "%SRC%\main.rc" >"%OBJ%\main\rc.log"
+if errorlevel 1 (type "%OBJ%\main\rc.log" & exit /b 1)
+
 echo Linking...
 lib /nologo /out:"%OBJ%\bubblert.lib" "%OBJ%\lua\*.obj" "%OBJ%\core\*.obj" "%OBJ%\script\*.obj" "%OBJ%\io\*.obj" "%OBJ%\extension\*.obj" "%OBJ%\scene\*.obj" "%OBJ%\project\*.obj"
 if errorlevel 1 exit /b 1
 rem Windows only starts programs that can be moved and have no executable data in the browser plugin's sandbox.
-link /nologo %LFLAGS% /dynamicbase /nxcompat /subsystem:console /out:"%OUT%\BubbleRT.exe" "%OBJ%\main\main.obj" "%OBJ%\bubblert.lib"
+link /nologo %LFLAGS% /dynamicbase /nxcompat /subsystem:console /out:"%OUT%\BubbleRT.exe" "%OBJ%\main\main.obj" "%OBJ%\main\main.res" "%OBJ%\bubblert.lib"
 if errorlevel 1 exit /b 1
 link /nologo %LFLAGS% /subsystem:console /out:"%OUT%\bubblert_tests.exe" "%OBJ%\main\test_main.obj" "%OBJ%\bubblert.lib"
 if errorlevel 1 exit /b 1

@@ -1,22 +1,28 @@
 #!/usr/bin/env python3
 """Builds BubbleRT for the Nintendo 3DS with devkitPro's devkitARM, on any system, into build/3ds:
-BubbleRT.3dsx, which has the samples and a menu, for the Homebrew Launcher or an emulator.
+BubbleRT.3dsx, which has the samples and a menu, for the Homebrew Launcher or an emulator, and
+BubbleRT.cia, the same to install on a console with custom firmware.
 
     python build_3ds.py                      release build
     python build_3ds.py debug                debug build
-    python build_3ds.py app <app.fzx> [-o <file.3dsx>] [--title <name>] [--author <name>]
-                                             a .3dsx of one app (after a build)
+    python build_3ds.py app <app.fzx> [-o <file.3dsx or .cia>] [--title <name>] [--author <name>]
+                                             a .3dsx or .cia of one app (after a build)
     python build_3ds.py test                 release build, and the tests as .3dsx files in build/3ds/tests
 
 devkitPro is found through %DEVKITPRO% (or $DEVKITPRO), in its usual folders, or with --devkitpro
 <folder>. It needs the 3ds-dev packages. Packages are made by the BubbleRT of this system, from
 build.bat or build.sh, or the one that --bubblert names.
+
+A .cia also needs makerom (https://github.com/3DSGuy/Project_CTR/releases) and bannertool
+(https://github.com/carstene1ns/3ds-bannertool/releases), in build/tools or on the PATH.
 """
 import argparse
 import concurrent.futures
 import json
+import math
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
@@ -59,6 +65,16 @@ def arm(name):
 
 def tool(name):
     return str(DEVKITPRO / "tools" / "bin" / (name + EXE))
+
+
+def find_cia_tool(name):
+    """makerom or bannertool, which devkitPro does not have, or None."""
+    file = BUILD / "tools" / (name + EXE)
+    return str(file) if file.is_file() else shutil.which(name)
+
+
+def missing_cia_tools():
+    return [name for name in ("makerom", "bannertool") if not find_cia_tool(name)]
 
 
 def check(command, **options):
@@ -241,10 +257,73 @@ def make_runtime(bubblert):
     return folder
 
 
-def make_3dsx(elf, output, runtime, files, title="BubbleRT", description="Runs fizzle apps", author="BubbleRT"):
-    """files: where each goes in the RomFS, and what it is, a file or a folder."""
-    romfs = OUT / "romfs" / output.stem
-    shutil.rmtree(romfs, ignore_errors=True)
+def ico_bitmap(size):
+    """A picture of bubblert.ico: its rows, from the top down, of (red, green, blue, alpha)."""
+    ico = (ROOT / "bubblert.ico").read_bytes()
+    entries = [struct.unpack_from("<BBBBHHII", ico, 6 + 16 * i) for i in range(struct.unpack_from("<H", ico, 4)[0])]
+    at = next((e[7] for e in entries if e[0] == size and e[5] == 32 and ico[e[7]] == 40), None)
+    if at is None:
+        fail(f"bubblert.ico has no {size}x{size} bitmap of 32 bits")
+    rows = []
+    for y in reversed(range(size)): # From the bottom up, after a header of 40 bytes.
+        row = ico[at + 40 + y * size * 4:][:size * 4]
+        rows.append([(row[x + 2], row[x + 1], row[x], row[x + 3]) for x in range(0, size * 4, 4)])
+    return rows
+
+
+def write_png(path, rows):
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    width, channels = len(rows[0]), len(rows[0][0])
+    data = b"".join(b"\0" + bytes(c for pixel in row for c in pixel) for row in rows)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, len(rows), 8, 6 if channels == 4 else 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND", b""))
+
+
+def make_icon(folder):
+    """The icon as a PNG, on white: an SMDH has no transparency."""
+    icon = folder / "icon.png"
+    write_png(icon, [[tuple((c * p[3] + 255 * (255 - p[3])) // 255 for c in p[:3]) for p in row] for row in ico_bitmap(48)])
+    return icon
+
+
+def make_banner(folder):
+    """What the HOME Menu shows and plays for the selected app: the icon, and a bubble's pop."""
+    image, sound, banner = folder / "banner.png", folder / "banner.wav", folder / "banner.bnr"
+    side = [(0, 0, 0, 0)] * 64
+    write_png(image, [side + row + side for row in ico_bitmap(128)]) # It must be 256x128.
+    rate, length, phase, samples = 22050, 0.18, 0.0, []
+    for i in range(int(rate * length)):
+        t = i / (rate * length)
+        phase += 2 * math.pi * (350 + 900 * t * t) / rate
+        samples.append(int(9000 * math.sin(phase) * min(1, t * 20) * (1 - t) ** 2))
+    samples += [0] * (rate // 10)
+    data = struct.pack(f"<{len(samples)}h", *samples)
+    sound.write_bytes(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+            + b"data" + struct.pack("<I", len(data)) + data)
+    check([find_cia_tool("bannertool"), "makebanner", "-i", image, "-a", sound, "-o", banner])
+    return banner
+
+
+def make_cia(elf, output, romfs, smdh, title, app_id):
+    """app_id: the console replaces an installed app by one with the same."""
+    # Of the numbers for applications, those near the end, which few games have.
+    unique = 0xE0000 + zlib.crc32(app_id.encode()) % 0x18000
+    # An app's name in the system has 8 characters of ASCII. The HOME Menu shows the SMDH's.
+    name = "".join(c for c in title if c.isascii() and c.isalnum())[:8] or "BubbleRT"
+    check([find_cia_tool("makerom"), "-f", "cia", "-target", "t", "-exefslogo", "-rsf", EXT / "3ds" / "bubblert.rsf",
+        "-elf", elf, "-icon", smdh, "-banner", make_banner(smdh.parent), "-o", output, f"-DTITLE={name}",
+        f"-DROMFS={romfs.as_posix()}", f"-DUNIQUE_ID=0x{unique:05X}", f"-DTITLE_ID=0x00040000{unique:05X}00"])
+
+
+def make_package(elf, outputs, runtime, files, title="BubbleRT", description="Runs fizzle apps", author="BubbleRT", app_id="BubbleRT"):
+    """Makes .3dsx and .cia files. files: where each goes in the RomFS, and what it is, a file or a folder."""
+    work = OUT / "packages" / outputs[0].stem
+    shutil.rmtree(work, ignore_errors=True)
+    romfs = work / "romfs"
     if runtime:
         shutil.copytree(runtime, romfs)
     for name, source in files.items():
@@ -253,11 +332,15 @@ def make_3dsx(elf, output, runtime, files, title="BubbleRT", description="Runs f
             shutil.copytree(source, romfs / name, dirs_exist_ok=True)
         else:
             shutil.copy2(source, romfs / name)
-    smdh = OUT / "romfs" / (output.stem + ".smdh")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    check([tool("smdhtool"), "--create", title, description, author, DEVKITPRO / "libctru" / "default_icon.png", smdh],
-        stdin=subprocess.DEVNULL)
-    check([tool("3dsxtool"), elf, output, f"--smdh={smdh}", f"--romfs={romfs}"])
+    smdh = work / "app.smdh"
+    check([tool("smdhtool"), "--create", title, description, author, make_icon(work), smdh], stdin=subprocess.DEVNULL)
+    for output in outputs:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if output.suffix.lower() == ".cia":
+            make_cia(elf, output, romfs, smdh, title, app_id)
+        else:
+            check([tool("3dsxtool"), elf, output, f"--smdh={smdh}", f"--romfs={romfs}"])
+        print(f"Built {output}")
 
 
 def build(debug, tests, bubblert):
@@ -281,8 +364,11 @@ def build(debug, tests, bubblert):
 
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         list(pool.map(make_sample, projects))
-    make_3dsx(elf, OUT / "BubbleRT.3dsx", runtime, {"samples": samples, "compiled": compiled})
-    print(f"Built {OUT / 'BubbleRT.3dsx'}")
+    missing = missing_cia_tools()
+    outputs = [OUT / "BubbleRT.3dsx", *([] if missing else [OUT / "BubbleRT.cia"])]
+    make_package(elf, outputs, runtime, {"samples": samples, "compiled": compiled})
+    if missing:
+        print(f"Made no .cia, as that needs {' and '.join(missing)}: see build_3ds.py --help")
     if not tests:
         return
 
@@ -301,7 +387,7 @@ def build(debug, tests, bubblert):
 
     def make_test(name):
         if name == "core":
-            return make_3dsx(test_elf, folder / "core.3dsx", None, core, "BubbleRT core tests")
+            return make_package(test_elf, [folder / "core.3dsx"], None, core, "BubbleRT core tests")
         app = work / f"{name}.fzx"
         if name in ("scene", "physics"):
             pack(bubblert, ROOT / "tests" / "extensions" / name / f"{name}.fzproj", app, runtime / "libraries")
@@ -309,7 +395,7 @@ def build(debug, tests, bubblert):
             files = {"app.fzx": app, "compiled": work / f"{name}-compiled"}
         else:
             files = {"app.lua": ROOT / "tests" / "extensions" / f"{name}.lua"}
-        make_3dsx(elf, folder / f"{name}.3dsx", runtime, files, f"BubbleRT {name} test")
+        make_package(elf, [folder / f"{name}.3dsx"], runtime, files, f"BubbleRT {name} test")
 
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         list(pool.map(make_test, ("core", "renderer", "sdl12", "ui_windows", "scene", "physics")))
@@ -326,21 +412,23 @@ def make_app(package, output, title, author, bubblert):
     if not package.is_file():
         fail(f"there is no {package}")
     output = Path(output) if output else package.with_suffix(".3dsx")
+    if output.suffix.lower() == ".cia" and missing_cia_tools():
+        fail(f"a .cia needs {' and '.join(missing_cia_tools())}: see build_3ds.py --help")
     title = title or package.stem
     compiled = OUT / "app-compiled"
     shutil.rmtree(compiled, ignore_errors=True)
     compiled.mkdir()
     precompile(bubblert, package, runtime, compiled)
-    make_3dsx(elf, output, runtime, {"app.fzx": package, "compiled": compiled}, title, title, author or "BubbleRT")
-    print(f"Built {output}")
+    make_package(elf, [output], runtime, {"app.fzx": package, "compiled": compiled}, title, title, author or "BubbleRT",
+        "app:" + (root_url(package)[0].get("name") or package.stem))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", nargs="?", choices=("debug", "test", "app"))
     parser.add_argument("package", nargs="?", help="for app: the .fzx file")
-    parser.add_argument("-o", "--output", help="for app: the .3dsx file")
-    parser.add_argument("--title", help="for app: its name in the Homebrew Launcher")
+    parser.add_argument("-o", "--output", help="for app: the .3dsx or .cia file")
+    parser.add_argument("--title", help="for app: its name on the console")
     parser.add_argument("--author", help="for app")
     parser.add_argument("--devkitpro", help="devkitPro's folder")
     parser.add_argument("--bubblert", help="this system's BubbleRT, to make packages with")

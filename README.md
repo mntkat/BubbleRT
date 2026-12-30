@@ -105,11 +105,16 @@ python build_3ds.py
 `build_3ds.py` needs [devkitPro](https://devkitpro.org) with its `3ds-dev` packages (tested with devkitARM's GCC 16.1), from
 `--devkitpro`, `%DEVKITPRO%` or its usual folder, and a BubbleRT for this system (`build.bat` or `build.sh`), which packs the
 samples. It writes `build/3ds/BubbleRT.3dsx`, for the Homebrew Launcher or an emulator. `debug` makes a debug build, `test` also
-makes the tests, and `app` makes a `.3dsx` of one app:
+makes the tests, and `app` makes a `.3dsx` of one app, or a `.cia` if `-o` names one:
 
 ```powershell
 python build_3ds.py app build\3ds\samples\orbit.fzx -o orbit.3dsx --title Orbit --author Me
 ```
+
+It also writes `build/3ds/BubbleRT.cia`, to install on a console with custom firmware, if it finds two tools that devkitPro does
+not have: [makerom](https://github.com/3DSGuy/Project_CTR/releases) (tested with 0.19.0) and
+[bannertool](https://github.com/carstene1ns/3ds-bannertool/releases) (tested with 1.2.3). Put their programs in `build/tools` or on
+the `PATH`. `extensions/3ds/bubblert.rsf` lists what the installed app may use, such as the system's services.
 
 See [On a Nintendo 3DS](#on-a-nintendo-3ds).
 
@@ -688,6 +693,10 @@ as `application/wasm`, and compress it.
 `BubbleRT.3dsx` ([how to build it](#nintendo-3ds)) goes in the SD card's `3ds` folder. It lists the samples and the `.fzx` files in
 `sdmc:/3ds/BubbleRT/apps`. Libraries that apps need go in `libraries` next to that folder, `user://` is in `appdata`, and what the
 last app printed is in `log.txt`.
+
+`BubbleRT.cia` is the same as an app of the HOME Menu, and uses the same folder. Install it with a title manager such as FBI. That needs
+custom firmware that skips signature checks, such as Luma3DS, as only Nintendo can sign one. A `.cia` replaces an installed one of the same app:
+`build_3ds.py app` tells apps apart by the name in their package.
 
 - **Screens.** An app has one window, as in a web page, and `Renderer.isEmbedded()` is true. Both screens show all of it: the upper
   one is easier to see, and the lower one can be touched. It is scaled to fit. A resizable window is at most 480x288, so

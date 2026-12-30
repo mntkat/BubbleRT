@@ -285,6 +285,7 @@ def build(debug):
     (SITE / "samples" / "samples.json").write_text(json.dumps([p.stem for p in projects]), encoding="utf-8")
     for f in ("index.html", "player.js"):
         shutil.copy2(ROOT / "plugins" / "web" / f, SITE)
+    shutil.copy2(ROOT / "BubbleRT.png", SITE)
 
     installed = NODE_DIR / "test_extensions" / "sample"
     installed.mkdir(parents=True, exist_ok=True)

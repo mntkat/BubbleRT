@@ -28,6 +28,8 @@ LANGUAGE 9, 1
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
 
+// The program's, as in main.rc, which build.bat uses.
+1                       ICON         "..\\bubblert.ico"
 IDI_BUBBLERT       ICON         "BubbleRT.ico"
 IDI_SMALL               ICON         "small.ico"
 
