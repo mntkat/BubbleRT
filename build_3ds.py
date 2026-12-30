@@ -19,12 +19,12 @@ A .cia also needs makerom (https://github.com/3DSGuy/Project_CTR/releases) and b
 import argparse
 import concurrent.futures
 import json
-import math
 import os
 import shutil
 import struct
 import subprocess
 import sys
+import wave
 import zipfile
 import zlib
 from pathlib import Path
@@ -290,20 +290,31 @@ def make_icon(folder):
     return icon
 
 
+def make_banner_sound(path):
+    """The part of 3ds-splash.wav around its peak: the HOME Menu wants stereo, and at most 3 seconds."""
+    start, length, fade_in, fade_out = 2.7, 2.9, 0.15, 0.8
+    with wave.open(str(ROOT / "3ds-splash.wav")) as w:
+        rate = w.getframerate()
+        if w.getnchannels() != 2 or w.getsampwidth() != 2:
+            fail("3ds-splash.wav must be stereo, of 16 bits")
+        w.setpos(min(int(start * rate), max(0, w.getnframes() - int(length * rate))))
+        data = w.readframes(int(length * rate))
+    samples = struct.unpack(f"<{len(data) // 2}h", data)
+    frames = len(samples) // 2
+    faded = [int(v * min(1, i // 2 / (fade_in * rate), (frames - 1 - i // 2) / (fade_out * rate))) for i, v in enumerate(samples)]
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(struct.pack(f"<{len(faded)}h", *faded))
+
+
 def make_banner(folder):
-    """What the HOME Menu shows and plays for the selected app: the icon, and a bubble's pop."""
+    """What the HOME Menu shows and plays for the selected app: the icon, and a piece of music."""
     image, sound, banner = folder / "banner.png", folder / "banner.wav", folder / "banner.bnr"
     side = [(0, 0, 0, 0)] * 64
     write_png(image, [side + row + side for row in ico_bitmap(128)]) # It must be 256x128.
-    rate, length, phase, samples = 22050, 0.18, 0.0, []
-    for i in range(int(rate * length)):
-        t = i / (rate * length)
-        phase += 2 * math.pi * (350 + 900 * t * t) / rate
-        samples.append(int(9000 * math.sin(phase) * min(1, t * 20) * (1 - t) ** 2))
-    samples += [0] * (rate // 10)
-    data = struct.pack(f"<{len(samples)}h", *samples)
-    sound.write_bytes(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
-            + b"data" + struct.pack("<I", len(data)) + data)
+    make_banner_sound(sound)
     check([find_cia_tool("bannertool"), "makebanner", "-i", image, "-a", sound, "-o", banner])
     return banner
 

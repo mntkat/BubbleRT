@@ -115,6 +115,8 @@ It also writes `build/3ds/BubbleRT.cia`, to install on a console with custom fir
 not have: [makerom](https://github.com/3DSGuy/Project_CTR/releases) (tested with 0.19.0) and
 [bannertool](https://github.com/carstene1ns/3ds-bannertool/releases) (tested with 1.2.3). Put their programs in `build/tools` or on
 the `PATH`. `extensions/3ds/bubblert.rsf` lists what the installed app may use, such as the system's services.
+The HOME Menu plays 2.9 seconds of `3ds-splash.wav` for the selected app, as it allows no more than 3: `make_banner_sound` in
+`build_3ds.py` picks them.
 
 See [On a Nintendo 3DS](#on-a-nintendo-3ds).
 
