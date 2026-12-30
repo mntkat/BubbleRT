@@ -234,6 +234,10 @@ static const char default_order[] = "metal,gl20,gl11";
 static const RdBackend *const all_backends[] = {&rd_gles2_backend};
 #define BACKEND_NAMES "gles2"
 static const char default_order[] = "gles2";
+#elif defined(__3DS__)
+static const RdBackend *const all_backends[] = {&rd_citro3d_backend};
+#define BACKEND_NAMES "citro3d"
+static const char default_order[] = "citro3d";
 #else
 static const RdBackend *const all_backends[] = {&rd_d3d9_backend, &rd_gl20_backend, &rd_gles2_backend, &rd_gl11_backend};
 #define BACKEND_NAMES "d3d9, gl20, gles2, gl11"
@@ -735,6 +739,9 @@ static int is_foreign_backend(const char *name, size_t length) {
 #elif defined(__EMSCRIPTEN__)
 	return (length == 4 && (!memcmp(name, "d3d9", 4) || !memcmp(name, "gl20", 4) || !memcmp(name, "gl11", 4))) ||
 			(length == 5 && !memcmp(name, "metal", 5));
+#elif defined(__3DS__)
+	return (length == 4 && (!memcmp(name, "d3d9", 4) || !memcmp(name, "gl20", 4) || !memcmp(name, "gl11", 4))) ||
+			(length == 5 && (!memcmp(name, "metal", 5) || !memcmp(name, "gles2", 5)));
 #else
 	return length == 5 && !memcmp(name, "metal", 5);
 #endif

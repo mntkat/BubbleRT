@@ -162,7 +162,7 @@ Variant::Variant(int64_t p_int) :
 		type(INT) { _data._int = p_int; }
 Variant::Variant(uint64_t p_int) :
 		type(INT) { _data._int = (int64_t)p_int; }
-#if defined(_MSC_VER) || defined(__APPLE__)
+#if defined(_MSC_VER) || defined(__APPLE__) || defined(__3DS__)
 Variant::Variant(long p_int) :
 		type(INT) { _data._int = p_int; }
 Variant::Variant(unsigned long p_int) :

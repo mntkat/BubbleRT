@@ -1,0 +1,60 @@
+; ctr_shader.v.pica - the vertex shader of the 3DS build: the Renderer's, and what puts a window on the
+; screens. Lighting is per vertex. See CtrVertex in ctr_host.h.
+
+.fvec transform[4]
+.fvec normal[3]
+; light_dir points toward the light
+.fvec light_dir
+.fvec light_color
+.fvec ambient
+.fvec tint
+.bool lighting
+
+.constf numbers(0.0, 1.0, 0.00392156862745, 0.0)
+.alias zero numbers.xxxx
+.alias one numbers.yyyy
+.alias byte numbers.zzzz
+
+.in in_position v0
+.in in_normal v1
+.in in_color v2     ; blue, green, red and alpha bytes
+.in in_texcoord v3
+
+.out out_position position
+.out out_color color
+.out out_texcoord texcoord0
+
+.proc main
+	mov r0, in_position
+	mov r0.w, one
+	dp4 out_position.x, transform[0], r0
+	dp4 out_position.y, transform[1], r0
+	dp4 out_position.z, transform[2], r0
+	dp4 out_position.w, transform[3], r0
+
+	mul r1, byte, in_color.zyxw
+	ifu lighting
+		mov r5, in_normal
+		dp3 r2.x, normal[0].xyz, r5.xyz
+		dp3 r2.y, normal[1].xyz, r5.xyz
+		dp3 r2.z, normal[2].xyz, r5.xyz
+		dp3 r2.w, r2.xyz, r2.xyz
+		rsq r2.w, r2.w
+		mul r2.xyz, r2.www, r2.xyz
+		dp3 r3.x, light_dir.xyz, r2.xyz
+		max r3.x, zero, r3.x
+		mov r4, light_color
+		mul r4.xyz, r4.xyz, r3.xxx
+		add r4.xyz, ambient.xyz, r4.xyz
+		mul r1.xyz, r1.xyz, r4.xyz
+	.end
+	mul r1, tint, r1
+	min out_color, one, r1
+
+	; The GPU has v = 0 at the bottom.
+	mov r6, in_texcoord
+	mov r6.y, one
+	add r6.y, r6.y, -in_texcoord.y
+	mov out_texcoord, r6
+	end
+.end

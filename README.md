@@ -1,12 +1,14 @@
 # BubbleRT
 
-A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows, on modern macOS and in web browsers.
+A runtime for [fizzle](../fizzle) apps that runs on older versions of Windows, on modern macOS, in web browsers and
+on the Nintendo 3DS.
 On Windows it is built with Visual C++ 2008 (C++03) and only needs KERNEL32.dll (subsystem 5.00, so
 Windows 2000 and later). On macOS it runs natively, from macOS 11, and there is a build for
 [Mac OS X 10.6 Snow Leopard](#mac-os-x-106-snow-leopard). In a browser it is
-WebAssembly (see [In a web page](#in-a-web-page)). It uses Lua 5.1. Optional native
+WebAssembly (see [In a web page](#in-a-web-page)). On the 3DS it is homebrew (see [On a Nintendo 3DS](#on-a-nintendo-3ds)).
+It uses Lua 5.1. Optional native
 extensions provide SDL 1.2 video, input and audio, a 2D/3D renderer over Direct3D 9 (Windows),
-Metal (macOS), OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1, and 3D physics by Box3D.
+Metal (macOS), citro3d (3DS), OpenGL 2.0, OpenGL ES 2.0 and OpenGL 1.1, and 3D physics by Box3D.
 
 It has seven parts:
 
@@ -93,6 +95,23 @@ python build_web.py --emsdk C:\emsdk test
 `PATH`, and runs on any system. It writes a web site with the samples to `build/web`. `test` also runs the tests
 that need no browser, `debug` makes a debug build, and `serve` shows the site at `http://localhost:8080`.
 See [In a web page](#in-a-web-page).
+
+### Nintendo 3DS
+
+```powershell
+python build_3ds.py
+```
+
+`build_3ds.py` needs [devkitPro](https://devkitpro.org) with its `3ds-dev` packages (tested with devkitARM's GCC 16.1), from
+`--devkitpro`, `%DEVKITPRO%` or its usual folder, and a BubbleRT for this system (`build.bat` or `build.sh`), which packs the
+samples. It writes `build/3ds/BubbleRT.3dsx`, for the Homebrew Launcher or an emulator. `debug` makes a debug build, `test` also
+makes the tests, and `app` makes a `.3dsx` of one app:
+
+```powershell
+python build_3ds.py app build\3ds\samples\orbit.fzx -o orbit.3dsx --title Orbit --author Me
+```
+
+See [On a Nintendo 3DS](#on-a-nintendo-3ds).
 
 The rest of this file has Windows commands and paths. On macOS, `.\build\BubbleRT.exe` is
 `./build/BubbleRT`, paths have `/`, and an environment variable written `%NAME%` is `$NAME`.
@@ -473,8 +492,8 @@ Synth plays the scale followed by about two seconds of the chord.
 ## Renderer extension
 
 `extensions\renderer` registers the static class `Renderer`, plus `RendererTexture` and
-`RendererMesh`. The extension draws 2D and 3D graphics in a Win32 or Cocoa window it owns, or a
-web page's canvas, through one of these backends:
+`RendererMesh`. The extension draws 2D and 3D graphics in a Win32 or Cocoa window it owns, a
+web page's canvas or the screens of a 3DS, through one of these backends:
 
 | Backend | API | Notes |
 | --- | --- | --- |
@@ -482,11 +501,12 @@ web page's canvas, through one of these backends:
 | `metal` | Metal | macOS only, and not in a build for Mac OS X 10.6. |
 | `gl20` | OpenGL 2.0, GLSL 1.10 | Uses vertex buffer objects. |
 | `gles2` | OpenGL ES 2.0, GLSL ES 1.00 | Uses ANGLE (`libEGL.dll` and `libGLESv2.dll` next to the extension's DLL or on the DLL search path), or else, on Windows, the driver's WGL ES2 profile. On macOS, ANGLE is `libEGL.dylib` and `libGLESv2.dylib`. In a web page it is WebGL, and the only backend. Shares its renderer with `gl20`. |
+| `citro3d` | PICA200, through citro3d | Nintendo 3DS only, and the only backend there. Textures are at most 1024x1024. |
 | `gl11` | OpenGL 1.1, fixed function | Every Windows has it, at worst as Microsoft's software renderer. macOS still has OpenGL 2.1, which Apple deprecated. |
 
 `open_window(width, height, title, backend = "auto", flags = 0)` takes a backend name or a
 comma-separated list to try in order. `"auto"` tries `d3d9,gl20,gl11` on
-Windows, `metal,gl20,gl11` on macOS and `gles2` in a web page, or the list in `%BUBBLERT_RENDERER%`. A backend that only
+Windows, `metal,gl20,gl11` on macOS `gles2` in a web page and `citro3d` on the 3DS, or the list in `%BUBBLERT_RENDERER%`. A backend that only
 another system has is passed over. Flags are added together: `FLAG_HIDDEN` (1), `FLAG_VSYNC` (2) and
 `FLAG_RESIZABLE` (4). `get_backend()`, `get_backends()` and `get_info()` (`vendor`, `renderer`,
 `version`, `max_texture_size`, `npot`) describe the device.
@@ -662,6 +682,41 @@ as `application/wasm`, and compress it.
   Ctrl+T, Ctrl+W and F5. There is no on-screen keyboard on phones, and no input methods for Chinese or Japanese.
 
 `extensions/web` has what the extensions share there: the canvas, its events and the clipboard.
+
+## On a Nintendo 3DS
+
+`BubbleRT.3dsx` ([how to build it](#nintendo-3ds)) goes in the SD card's `3ds` folder. It lists the samples and the `.fzx` files in
+`sdmc:/3ds/BubbleRT/apps`. Libraries that apps need go in `libraries` next to that folder, `user://` is in `appdata`, and what the
+last app printed is in `log.txt`.
+
+- **Screens.** An app has one window, as in a web page, and `Renderer.isEmbedded()` is true. Both screens show all of it: the upper
+  one is easier to see, and the lower one can be touched. It is scaled to fit. A resizable window is at most 480x288, so
+  that its text can be read; a layout that needs more is cut off at the edges, as the UI gallery is. Other windows have the size
+  that they ask for, drawn with at most 1024x512 pixels. There is no stereoscopic 3D.
+- **Input.** The touch screen is the mouse, and its right button while L is held. The other keys are:
+
+  | 3DS | App |
+  | --- | --- |
+  | +Control Pad, Circle Pad | Arrow keys |
+  | A, B, X, Y | Enter, Escape, Space, Tab |
+  | R with up or down, C Stick | Mouse wheel |
+  | ZL, ZR | Page Up, Page Down |
+  | SELECT | The system's keyboard, to type text |
+  | START | Closes the window (a `quit` event) |
+
+- **Compiling.** The fizzle compiler is slow there: half a minute or more for an app with a user interface or a scene. So `build_3ds.py` compiles the samples, and the app of
+  `build_3ds.py app`, beforehand. An app from the SD card is compiled when it first starts, and what the compiler made is
+  kept in `compiled` until the app or a library changes.
+- **Memory.** An app and the compiler have about 47 MB on an Old 3DS, which was enough to compile the scene sample, and more on a
+  New 3DS. A large app may need `build_3ds.py app`, as that does not compile on the device.
+- **Speed.** Physics is slow: a tick of 40 touching bodies takes about 60 ms in an emulator, 20 times what a PC needs.
+- **Sound** needs the console's DSP firmware in `sdmc:/3ds/dspfirm.cdc`, which homebrew such as DSP1 puts there. Without it,
+  apps run silently.
+- **Extensions** are linked in: `renderer`, `sdl12` and `box3d`. An app that carries another cannot run.
+
+It was tested in the Azahar emulator, as a New 3DS and partly as an Old 3DS, and not yet on a console.
+
+`extensions/3ds` has what the extensions share there (screens, input and time) and the launcher.
 
 ## The core library (bubblert)
 
@@ -1100,6 +1155,10 @@ and `tests/extensions/physics` tests physics without a window.
 need a browser: after `python build_web.py serve`, open `http://localhost:8080/?app=tests/renderer.lua`, then
 `ui_windows.lua` and `sdl12.lua`, and each again with `&build=asyncify` and `&build=basic`. The Output pane has an `ok` line for each one that
 passed.
+
+`build_3ds.py test` makes the same tests as `.3dsx` files in `build/3ds/tests`, to run on a 3DS or in an emulator. Each writes
+`sdmc:/3ds/BubbleRT/log.txt`, which ends in `exit code 0` if it passed. `core.3dsx` takes several minutes, as it compiles
+on the device.
 
 ## Not done yet
 

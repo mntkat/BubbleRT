@@ -1,5 +1,5 @@
-// static_extensions.cpp - the native extensions that are linked into a WebAssembly build, where there
-// are no DLLs to load. build_web.py defines STATIC_EXTENSIONS as X(name, entry_symbol) X(...).
+// static_extensions.cpp - the native extensions that are linked into a WebAssembly or 3DS build, where
+// there are no DLLs to load. build_web.py and build_3ds.py define STATIC_EXTENSIONS as X(name, entry_symbol) X(...).
 #include "../../BubbleRT/extension/native_extension.h"
 
 #define X(m_name, m_entry) extern "C" FZBool m_entry(FZInterfaceGetProcAddress, FZLibraryPtr, FZInitialization *);

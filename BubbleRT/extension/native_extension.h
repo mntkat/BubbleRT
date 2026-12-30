@@ -29,6 +29,11 @@
 
 #include <vector>
 
+#if defined(__EMSCRIPTEN__) || defined(__3DS__)
+// There are no DLLs to load: extensions are linked in (see extensions/web/static_extensions.cpp).
+#define FZ_STATIC_EXTENSIONS
+#endif
+
 // A parsed .fzext file, with the library chosen for this build.
 struct NativeExtensionConfig {
 	String entry_symbol;
@@ -111,7 +116,7 @@ public:
 	static void initialize_extensions(int p_level);
 	static void deinitialize_extensions(int p_level);
 	static int get_current_level();
-#ifdef __EMSCRIPTEN__
+#ifdef FZ_STATIC_EXTENSIONS
 	// Makes an extension that is linked in known, by the name that .fzext files have for it.
 	static void add_static_extension(const char *p_name, FZInitializationFunction p_entry);
 #endif

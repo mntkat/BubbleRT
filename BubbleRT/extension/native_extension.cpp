@@ -12,7 +12,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#elif !defined(__EMSCRIPTEN__)
+#elif !defined(FZ_STATIC_EXTENSIONS)
 #include <dlfcn.h>
 #include <unistd.h>
 #endif
@@ -24,6 +24,8 @@
 void NativeExtensionConfig::get_features(std::vector<String> &r_tags) {
 #if defined(__EMSCRIPTEN__)
 	r_tags.push_back("web");
+#elif defined(__3DS__)
+	r_tags.push_back("3ds");
 #elif defined(__APPLE__)
 	r_tags.push_back("macos");
 #elif defined(_WIN32)
@@ -35,6 +37,8 @@ void NativeExtensionConfig::get_features(std::vector<String> &r_tags) {
 	r_tags.push_back(sizeof(void *) == 8 ? "wasm64" : "wasm32");
 #elif defined(__aarch64__) || defined(_M_ARM64)
 	r_tags.push_back("arm64");
+#elif defined(__arm__)
+	r_tags.push_back("arm32");
 #else
 	r_tags.push_back(sizeof(void *) == 8 ? "x86_64" : "x86_32");
 #endif
@@ -196,7 +200,7 @@ static String _resolve_location(const String &p_base_dir, const String &p_path) 
 	return path_simplify(path_join(p_base_dir, path));
 }
 
-#ifndef __EMSCRIPTEN__
+#ifndef FZ_STATIC_EXTENSIONS
 static String _url_base_dir(const String &p_url) {
 	size_t slash = p_url.rfind('/');
 	size_t scheme = p_url.find("://");
@@ -666,7 +670,7 @@ void NativeExtension::_remove_class(ClassData *p_class) {
 	delete p_class;
 }
 
-#ifdef __EMSCRIPTEN__
+#ifdef FZ_STATIC_EXTENSIONS
 struct StaticExtension {
 	const char *name;
 	FZInitializationFunction entry;
@@ -706,7 +710,7 @@ Error NativeExtension::open_library(const String &p_library_path, const String &
 		ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Extension " + config_path + " refused to load (its entry symbol failed).");
 	}
 	return OK;
-#elif defined(__EMSCRIPTEN__)
+#elif defined(FZ_STATIC_EXTENSIONS)
 	// The entry symbol is the linked function's, so it needs no looking up.
 	String name = path_get_file(p_library_path);
 	std::vector<StaticExtension> &list = _static_extensions();
@@ -717,7 +721,7 @@ Error NativeExtension::open_library(const String &p_library_path, const String &
 		}
 	}
 	ERR_FAIL_COND_V_MSG(!found, ERR_CANT_OPEN,
-			"Can't load extension " + config_path + ": '" + name + "' is not linked into this WebAssembly build (entry symbol '" +
+			"Can't load extension " + config_path + ": '" + name + "' is not linked into this build (entry symbol '" +
 					p_entry_symbol + "').");
 	module = (void *)found->entry;
 	library_path = p_library_path;
@@ -786,7 +790,7 @@ void NativeExtension::close() {
 		}
 #ifdef _WIN32
 		FreeLibrary((HMODULE)module);
-#elif !defined(__EMSCRIPTEN__)
+#elif !defined(FZ_STATIC_EXTENSIONS)
 		dlclose(module);
 #endif
 		module = NULL;
@@ -823,7 +827,7 @@ static std::vector<Ref<NativeExtension> > &_loaded() {
 }
 
 static int current_level = -1;
-#ifndef __EMSCRIPTEN__
+#ifndef FZ_STATIC_EXTENSIONS
 static int temp_counter = 0;
 #endif
 
@@ -883,7 +887,7 @@ Ref<NativeExtension> NativeExtensionManager::load_extension_from_io(const Ref<Io
 	if (_read_config(text, p_url, config) != OK) {
 		return Ref<NativeExtension>();
 	}
-#ifdef __EMSCRIPTEN__
+#ifdef FZ_STATIC_EXTENSIONS
 	return _open(p_url, config.library, config.entry_symbol, String());
 #else
 	// DLLs can only be loaded from disk: copy the library and its dependencies to a folder of

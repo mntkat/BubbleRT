@@ -218,10 +218,15 @@ Error AppHost::run(const std::vector<String> &p_args) {
 	Error err;
 	if (header.runtime == "fizzle") {
 		runtime.set_global("_FZPATH", main);
-		if (!fizzle_load(runtime, fizzle_find_compiler()) || !fizzle_setup_for_package(runtime)) {
-			return ERR_CANT_OPEN;
+		String compiled = fs_get_env("BUBBLERT_COMPILED");
+		if (!compiled.empty()) {
+			err = fizzle_run_compiled(runtime, fizzle_find_compiler(), main, compiled);
+		} else {
+			if (!fizzle_load(runtime, fizzle_find_compiler()) || !fizzle_setup_for_package(runtime)) {
+				return ERR_CANT_OPEN;
+			}
+			err = fizzle_run(runtime, main);
 		}
-		err = fizzle_run(runtime, main);
 	} else if (header.runtime == "sunaba-lua" || header.runtime == "lua") {
 		runtime.set_global("_LUAPATH", main);
 		err = runtime.do_file(main);

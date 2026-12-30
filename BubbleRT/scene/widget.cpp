@@ -4,6 +4,7 @@
 #include "widgets.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 // Reading the markup
 

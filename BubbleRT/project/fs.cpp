@@ -202,6 +202,11 @@ String fs_absolute(const String &p_path) {
 	if (!p_path.empty() && p_path[0] == '/') {
 		return path_simplify(p_path);
 	}
+#ifdef __3DS__
+	if (p_path.find(":/") != String::npos) {
+		return path_simplify(p_path); // On a device: sdmc:/ or romfs:/.
+	}
+#endif
 	return path_simplify(fs_get_cwd() + "/" + p_path);
 }
 
@@ -258,6 +263,8 @@ String fs_get_exe_dir() {
 	// There is no executable file. Whoever starts the module says where it put the runtime's files.
 	String home = fs_get_env("BUBBLERT_HOME");
 	return home.empty() ? String("/bubblert") : home;
+#elif defined(__3DS__)
+	return "romfs:"; // The files that build_3ds.py packs into the .3dsx.
 #else
 	char buf[4096];
 	ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
@@ -273,7 +280,7 @@ bool fs_make_dir(const String &p_path) {
 		return true;
 	}
 	String parent = path_get_base_dir(path);
-	if (!parent.empty() && parent != path && !(parent.size() == 2 && parent[1] == ':')) {
+	if (!parent.empty() && parent != path && parent[parent.size() - 1] != ':') { // Not a drive.
 		if (!fs_make_dir(parent)) {
 			return false;
 		}

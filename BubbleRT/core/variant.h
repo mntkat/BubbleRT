@@ -128,8 +128,8 @@ public:
 	Variant(unsigned int p_int);
 	Variant(int64_t p_int);
 	Variant(uint64_t p_int);
-#if defined(_MSC_VER) || defined(__APPLE__)
-	// `long` is a type of its own on Windows (32-bit) and macOS (int64_t is `long long`), which
+#if defined(_MSC_VER) || defined(__APPLE__) || defined(__3DS__)
+	// `long` is a type of its own on Windows and the 3DS (32-bit) and macOS (int64_t is `long long`), which
 	// would be ambiguous here.
 	Variant(long p_int);
 	Variant(unsigned long p_int);

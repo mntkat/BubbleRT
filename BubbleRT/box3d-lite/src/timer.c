@@ -241,7 +241,7 @@ void b3JoinThread( b3Thread* t )
 	b3Free( t, sizeof( b3Thread ) );
 }
 
-#elif defined( __linux__ ) || defined( __EMSCRIPTEN__ )
+#elif defined( __linux__ ) || defined( __EMSCRIPTEN__ ) || defined( __3DS__ )
 
 #include <sched.h>
 #include <time.h>

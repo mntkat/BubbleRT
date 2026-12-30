@@ -23,12 +23,14 @@
 #include "../BubbleRT/project/zip.h"
 #include "../BubbleRT/script/lua_runtime.h"
 
+#include <map>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifdef __APPLE__
 #define SAMPLE_PKG "libsample_pkg.dylib"
-#elif defined(__EMSCRIPTEN__)
+#elif defined(__EMSCRIPTEN__) || defined(__3DS__)
 #define SAMPLE_PKG "sample_pkg.static" // It is linked in; the file only says so.
 #else
 #define SAMPLE_PKG "sample_pkg.dll"
@@ -350,6 +352,9 @@ static void test_extension_config() {
 #elif defined(__EMSCRIPTEN__)
 #define THIS_OS "web"
 #define OTHER_OS "windows"
+#elif defined(__3DS__)
+#define THIS_OS "3ds"
+#define OTHER_OS "windows"
 #else
 #define THIS_OS "windows"
 #define OTHER_OS "macos"
@@ -600,6 +605,63 @@ static void test_project(const String &p_dir, const String &p_name, const String
 	}
 }
 
+// fizzle_run_compiled: the compiler only runs when something changed.
+static bool read_map(void *p_userdata, const String &p_path, String &r_data) {
+	std::map<String, String> &files = *static_cast<std::map<String, String> *>(p_userdata);
+	if (!files.count(p_path)) {
+		return false;
+	}
+	r_data = files[p_path];
+	return true;
+}
+
+static String run_compiled(std::map<String, String> &p_files, const String &p_compiler, const String &p_dir) {
+	LuaRuntime rt;
+	CHECK(rt.init());
+	rt.set_file_reader(read_map, &p_files);
+	if (fizzle_run_compiled(rt, p_compiler, "app://Main.fz", p_dir) != OK) {
+		return "failed";
+	}
+	return rt.get_global("result").as_string();
+}
+
+static void test_compiled(const String &p_tmp) {
+	String compiler = fizzle_find_compiler();
+	if (compiler.empty()) {
+		printf("skip compiled programs (no fizzle.lua next to the tests)\n");
+		return;
+	}
+	String dir = p_tmp + "/compiled";
+	fs_remove_dir(dir);
+	std::map<String, String> files;
+	files["app://Main.fz"] = "#import \"Part.fz\"\nvar host := require(\"host\");\nhost.done(part());\n";
+	files["host.lua"] = "return { done = function(value) result = value end }";
+	files["app://Part.fz"] = "func part() : String { return \"one\"; }\n";
+	CHECK_EQ(run_compiled(files, compiler, dir), "one");
+	std::vector<String> made;
+	fs_list_files(dir, made);
+	CHECK_EQ((int)made.size(), 1);
+	if (made.size() != 1) {
+		return;
+	}
+	// What is there is used: this one says something else.
+	String path = dir + "/" + made[0], data;
+	CHECK(fs_read_file(path, data));
+	String changed = str_replace(data, "\"one\"", "\"two\"");
+	CHECK(changed != data);
+	fs_write_file(path, changed);
+	CHECK_EQ(run_compiled(files, compiler, dir), "two");
+	// Not when an imported file is another one, or when the end is missing.
+	files["app://Part.fz"] = "func part() : String { return \"three\"; }\n";
+	CHECK_EQ(run_compiled(files, compiler, dir), "three");
+	CHECK(fs_read_file(path, data));
+	fs_write_file(path, data.substr(0, data.size() - 5));
+	CHECK_EQ(run_compiled(files, compiler, dir), "three");
+	String again;
+	CHECK(fs_read_file(path, again) && again == data);
+	printf("ok   compiled programs\n");
+}
+
 // scriptdir: only scripts are packed from it, over the assets.
 static void test_source_dir(const String &p_dir, const String &p_tmp) {
 	String out = build_project(p_dir, "hello_src_lua", p_tmp);
@@ -697,7 +759,11 @@ int main(int argc, char **argv) {
 	ClassDB::register_class<TestRes>();
 	ClassDB::register_class<Counter>();
 
-	String tmp = fs_absolute(tests + "/../build/test-output");
+	// Where the tests are may be read-only, as on a 3DS.
+	String tmp = fs_get_env("BUBBLERT_TEST_OUTPUT");
+	if (tmp.empty()) {
+		tmp = fs_absolute(tests + "/../build/test-output");
+	}
 	fs_make_dir(tmp);
 	// user:// for the sample apps.
 	set_env("BUBBLERT_USER_DIR", tmp + "/user");
@@ -720,6 +786,7 @@ int main(int argc, char **argv) {
 	test_io(tmp);
 	printf("ok   IoInterface tests\n");
 	String lib = build_project(tests + "/projects", "hello_lib", tmp);
+	test_compiled(tmp);
 	test_project(tests + "/projects", "hello_lua", tmp, false, std::vector<String>(1, lib));
 	test_project(tests + "/projects", "hello_fizzle", tmp, true);
 	test_project(tests + "/projects", "hello_ui", tmp, true);

@@ -12,8 +12,8 @@
 #undef SDL_VIDEO_OPENGL
 #undef SDL_VIDEO_OPENGL_GLX
 #undef SDL_ASSEMBLY_ROUTINES
-#elif defined(__EMSCRIPTEN__)
-/* WebAssembly, with the drivers in sdl_web.c. */
+#elif defined(__EMSCRIPTEN__) || defined(__3DS__)
+/* WebAssembly, with the drivers in sdl_web.c, or a Nintendo 3DS, with those in sdl_3ds.c. */
 #ifndef _SDL_config_h
 #define _SDL_config_h
 #include "SDL_platform.h"
@@ -71,7 +71,7 @@
 #define SDL_LOADSO_DISABLED 1
 #define SDL_THREADS_DISABLED 1
 #define SDL_VIDEO_DRIVER_DUMMY 1
-/* sdl_web.c's, under the names of drivers of another system that SDL tries first. */
+/* That file's, under the names of drivers of another system that SDL tries first. */
 #define SDL_VIDEO_DRIVER_QUARTZ 1
 #define SDL_AUDIO_DRIVER_COREAUDIO 1
 #endif

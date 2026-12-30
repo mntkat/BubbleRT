@@ -1,5 +1,6 @@
 /* rd.h - the interface between the Renderer extension's core (renderer.c) and its graphics
- * backends: Direct3D 9 (rd_d3d9.c), Metal (rd_metal.m), and OpenGL 1.1, 2.0 and ES 2.0 (rd_gl.c).
+ * backends: Direct3D 9 (rd_d3d9.c), Metal (rd_metal.m), OpenGL 1.1, 2.0 and ES 2.0 (rd_gl.c), and
+ * citro3d (rd_citro3d.c).
  *
  * The core owns the windows, the matrices, textures' and meshes' pixels and vertices, and all
  * argument checking. A backend only turns that into API calls. Everything that is built on Windows
@@ -22,7 +23,7 @@
 typedef HWND RdWindow;
 #else
 #include <stddef.h>
-typedef void *RdWindow; /* an NSWindow, or what stands for the canvas of a web page */
+typedef void *RdWindow; /* an NSWindow, or what stands for a web page's canvas or a 3DS's screens */
 #endif
 
 #ifdef __APPLE__
@@ -73,7 +74,7 @@ typedef struct {
 } RdInfo;
 
 typedef struct RdBackend {
-	const char *name; /* "d3d9", "metal", "gl20", "gles2", "gl11" */
+	const char *name; /* "d3d9", "metal", "gl20", "gles2", "gl11", "citro3d" */
 	/* Makes the device for the window. On failure write a message to error (256 bytes) and
 	 * leave nothing behind; the core then destroys the window. */
 	int (*open)(RdWindow window, int width, int height, int vsync, RdInfo *info, char *error);
@@ -103,12 +104,13 @@ typedef struct RdBackend {
 
 extern const RdBackend rd_d3d9_backend; /* Windows only */
 extern const RdBackend rd_metal_backend; /* macOS only, if RD_HAS_METAL */
+extern const RdBackend rd_citro3d_backend; /* Nintendo 3DS only; it has none of the others */
 extern const RdBackend rd_gl11_backend; /* these two not in a web page */
 extern const RdBackend rd_gl20_backend;
 extern const RdBackend rd_gles2_backend;
 
-/* Fonts: glyphs rasterized by GDI (rd_font.c), Core Text (rd_font_coretext.c) or a web browser
- * (rd_font_web.c), independent of the backend. */
+/* Fonts: glyphs rasterized by GDI (rd_font.c), Core Text (rd_font_coretext.c), a web browser
+ * (rd_font_web.c) or rd_font_3ds.c, independent of the backend. */
 typedef struct RdFont RdFont;
 
 typedef struct {

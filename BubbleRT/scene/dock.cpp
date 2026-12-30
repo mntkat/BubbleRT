@@ -820,9 +820,9 @@ void DockContainer::load_layout(const Dictionary &p_layout) {
 		if (d.has("x") && d.has("y")) {
 			t->set_float_position(Vector2i(d.get("x").as_int32(), d.get("y").as_int32()));
 		}
-		t->set_dock_side(fz_clamp(d.get("side", t->dock_side).as_int32(), 0, 3));
+		t->set_dock_side(fz_clamp<int32_t>(d.get("side", t->dock_side).as_int32(), 0, 3));
 		t->set_split(d.get("split", t->split).as_bool());
-		t->set_view_mode(fz_clamp(d.get("mode", t->view_mode).as_int32(), 0, 4));
+		t->set_view_mode(fz_clamp<int32_t>(d.get("mode", t->view_mode).as_int32(), 0, 4));
 	}
 	// Those it does not know go after the others.
 	for (size_t i = 0; i < tools.size(); i++) {
